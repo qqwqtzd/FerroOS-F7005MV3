@@ -1,0 +1,202 @@
+From fd8cefe8c97a2d83093f1b5064cef149d463f299 Mon Sep 17 00:00:00 2001
+From: FerroOS F7005MV3 Port <bot@example.invalid>
+Date: Thu, 31 Dec 2026 20:24:39 +0800
+Subject: [PATCH 14/14] fix(setup): skip unbound PON WAN/QoS in wizard and drop
+ Wi-Fi step on wired-only boards
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Real-device test on F7005MV3 (no WAN interface yet, fiber not attached):
+- POST /api/system/setup/optimize returned ok=false because the QoS step ran
+  sqm-npu-ctl on a non-existent 'wan' device (No such device, errno 19);
+- the receipt still contained a skipped '无线满速配置' row even though the
+  board has no Wi-Fi hardware.
+
+Changes:
+- omit the Wi-Fi optimize step entirely when board.has_wifi is false (both
+  backend steps list and wizard receipt no longer mention wireless).
+- QoS step: in live mode, when network.wan has no device and neither
+  /sys/class/net/wan nor /sys/class/net/pppoe-wan exists, skip the hardware
+  shaper cleanly with guidance to re-run the wizard after WAN is up (wizard
+  stays ok=true instead of partial failure).
+- PPPoE/DHCP WAN actions: on PON boards (has_pon) with an empty
+  network.wan.device, skip with a clear message to bind the optical WAN
+  (VLAN/device) in 多线与分流 first, instead of writing a device-less wan
+  interface. Pure Ethernet-router mode and non-PON boards are unchanged.
+- setup.js: show a warning under the PPPoE option when the board is a PON
+  device without a bound WAN interface.
+- tests: update f7005 wired-only optimize expectations; add helper tests
+  for the PON-WAN and QoS netdev guards.
+---
+ .../zte/ferro-web/src/views/system/setup.js   |  5 ++
+ .../ferro-apid/src/setup_wizard/optimize.rs   | 55 +++++++++++++++----
+ .../ferro-apid/src/setup_wizard/tests.rs      | 27 ++++++++-
+ 3 files changed, 74 insertions(+), 13 deletions(-)
+
+diff --git a/package/zte/ferro-web/src/views/system/setup.js b/package/zte/ferro-web/src/views/system/setup.js
+index edec0c0..0e788db 100644
+--- a/package/zte/ferro-web/src/views/system/setup.js
++++ b/package/zte/ferro-web/src/views/system/setup.js
+@@ -722,6 +722,8 @@ export async function renderSetupWizardView(ctx) {
+     const up = rate('up_mbps', '签约上行带宽 (Mbps)', 'up', 5, 10000);
+     const isFirstRun = !(st.done || st.audit?.setup_completed === true);
+     const offlineFirstRun = isFirstRun && !c.wan_ipv4 && !pon.on;
++    // PON ONUs start with only br-lan; PPPoE/DHCP needs a bound PON WAN device first.
++    const ponWanUnbound = capsOf().has_pon !== false && !String(c.wan_device || '').trim();
+     return dv(
+       'stack forge-stagger',
+       offlineFirstRun
+@@ -790,6 +792,9 @@ export async function renderSetupWizardView(ctx) {
+       f.wan_action === 'pppoe'
+         ? dv(
+             'forge-fold',
++            ponWanUnbound
++              ? A('warn', '光口 WAN 尚未绑定', '当前设备还没有可用的 WAN 接口：请先到「宽带与光口 → 多线与分流」绑定光口 WAN/VLAN（会自动写入接口与拨号方式），再回来设置宽带账号；直接应用会被安全跳过，不会写入无效 WAN 配置。')
++              : null,
+             dv(
+               'form-grid',
+               field('pppoe_user', '宽带拨号账号', 'user', (v) => v.trim() && !BAD.test(v), { placeholder: '运营商提供的宽带账号', autocomplete: 'username' }).el,
+diff --git a/package/zte/zte-rs/crates/ferro-apid/src/setup_wizard/optimize.rs b/package/zte/zte-rs/crates/ferro-apid/src/setup_wizard/optimize.rs
+index eaf3074..1f8a686 100644
+--- a/package/zte/zte-rs/crates/ferro-apid/src/setup_wizard/optimize.rs
++++ b/package/zte/zte-rs/crates/ferro-apid/src/setup_wizard/optimize.rs
+@@ -242,6 +242,21 @@ pub(super) fn plan_wifi_optimize_ops(
+ 
+ /// `POST /api/system/setup/optimize`
+ ///
++/// PON boards (e.g. F7005MV3) ship with only br-lan configured; until the PON WAN
++/// VLAN is bound (network.wan.device = pon.<vid>) the wizard must not write a
++/// device-less PPPoE/DHCP WAN section.
++pub(super) fn pon_wan_needs_bind(board: &BoardCapabilities, wan_device: &str) -> bool {
++    board.has_pon && wan_device.trim().is_empty()
++}
++
++/// Live WAN readiness for the hardware QoS shaper: an explicit network.wan device or
++/// a live `wan` / `pppoe-wan` netdev must exist, otherwise sqm-npu-ctl fails ENODEV.
++pub(super) fn wan_live_netdev_ready(wan_device: &str) -> bool {
++    !wan_device.trim().is_empty()
++        || Path::new("/sys/class/net/wan").exists()
++        || Path::new("/sys/class/net/pppoe-wan").exists()
++}
++
+ /// Applies validated optimal configuration across WAN, hardware NAT offload & multi-core RPS,
+ /// SQM QoS / BBR / AQL, Wi-Fi 7 (160MHz + CN + MLO), and DNS cache/upstreams.
+ pub fn handle_setup_optimize(
+@@ -509,6 +524,14 @@ pub fn handle_setup_optimize(
+                 detail: "保持当前宽带拨号设置不变，避免误断网".to_string(),
+             });
+         }
++        WanAction::Pppoe if live && pon_wan_needs_bind(board, &before_cur.wan_device) => {
++            steps.push(OptimizeStep {
++                id: "wan",
++                title: "宽带上网设置",
++                status: "skipped",
++                detail: "尚未绑定光口 WAN 接口（network.wan 无 device）：请先在「宽带与光口 → 多线与分流」绑定光口 WAN/VLAN，再回来设置拨号方式与账号；本次未改动宽带配置".to_string(),
++            });
++        }
+         WanAction::Pppoe => {
+             let mut ok = true;
+             let mut err_msg = String::new();
+@@ -562,6 +585,14 @@ pub fn handle_setup_optimize(
+                 });
+             }
+         }
++        WanAction::Dhcp if live && pon_wan_needs_bind(board, &before_cur.wan_device) => {
++            steps.push(OptimizeStep {
++                id: "wan",
++                title: "宽带上网设置",
++                status: "skipped",
++                detail: "尚未绑定光口 WAN 接口（network.wan 无 device）：请先在「宽带与光口 → 多线与分流」绑定光口 WAN/VLAN，再切换 DHCP/PPPoE；本次未改动宽带配置".to_string(),
++            });
++        }
+         WanAction::Dhcp => {
+             let mut ok = true;
+             let mut err_msg = String::new();
+@@ -919,6 +950,18 @@ pub fn handle_setup_optimize(
+             status: "skipped",
+             detail: "检测到光猫桥接模式，L2 透传流量不经过本机 L3 流控，已跳过默认启用 SQM".to_string(),
+         });
++    } else if live && !wan_live_netdev_ready(&before_cur.wan_device) {
++        // Wired-only ONUs (e.g. F7005MV3) start with only br-lan configured; the WAN
++        // interface appears after PON registration / bind-wan. Applying the hardware
++        // shaper before any WAN netdev exists fails with ENODEV and would make the
++        // first-boot wizard report a partial failure, so skip cleanly and let the user
++        // re-run the wizard once WAN is up.
++        steps.push(OptimizeStep {
++            id: "qos",
++            title: "智能流控 QoS 与拥塞控制",
++            status: "skipped",
++            detail: "当前尚未建立 WAN 接口（光口未注册或未绑定宽带），已跳过硬件流控应用；WAN 建立后请重新运行向导应用流控参数".to_string(),
++        });
+     } else {
+         let (target_down_kbps, target_up_kbps, target_autorate, sqm_profile, target_aql) =
+             match profile {
+@@ -1043,16 +1086,8 @@ pub fn handle_setup_optimize(
+     // Step 4: Wi-Fi Full-Speed (skipped cleanly on wired-only boards like PT1500)
+     // ------------------------------------------------------------------------
+     if !board.has_wifi {
+-        steps.push(OptimizeStep {
+-            id: "wifi",
+-            title: "无线满速配置",
+-            status: "skipped",
+-            detail: if board.pe_free_for_wired_offload > 0 {
+-                "纯有线机型（无无线硬件），已自动跳过无线配置；双 PE 引擎全部保留用于有线硬件卸载".to_string()
+-            } else {
+-                "纯有线机型（无无线硬件），已自动跳过无线配置".to_string()
+-            },
+-        });
++        // Pure wired boards (F7005MV3 / PT1500): no Wi-Fi step is emitted at all,
++        // so the wizard receipt never shows a wireless configuration row.
+     } else if !wifi_optimize {
+         steps.push(OptimizeStep {
+             id: "wifi",
+diff --git a/package/zte/zte-rs/crates/ferro-apid/src/setup_wizard/tests.rs b/package/zte/zte-rs/crates/ferro-apid/src/setup_wizard/tests.rs
+index 9a116ac..e7263d6 100644
+--- a/package/zte/zte-rs/crates/ferro-apid/src/setup_wizard/tests.rs
++++ b/package/zte/zte-rs/crates/ferro-apid/src/setup_wizard/tests.rs
+@@ -20,7 +20,7 @@ use super::model::{
+     parse_offload_summary_ready, resolve_safe_fixed_channel, select_primary_wifi_ap_refs,
+     AuditCurrent,
+ };
+-use super::optimize::{handle_setup_optimize, plan_wifi_optimize_ops};
++use super::optimize::{handle_setup_optimize, plan_wifi_optimize_ops, pon_wan_needs_bind, wan_live_netdev_ready};
+ 
+ fn make_temp_dir(tag: &str) -> PathBuf {
+     let p = PathBuf::from(format!("/tmp/fa4_setup_wizard_{}_{}", std::process::id(), tag));
+@@ -1432,9 +1432,30 @@ fn wired_only_f7005mv3_audit_and_optimize_skip_wifi_and_expose_capabilities() {
+     assert_eq!(r.status, 200);
+     let ob = String::from_utf8(r.body).unwrap();
+     assert_eq!(extract_json_bool(&ob, "ok"), Some(true), "{ob}");
+-    assert!(ob.contains("\"id\":\"wifi\""), "{ob}");
+-    assert!(ob.contains("纯有线机型"), "{ob}");
++    // Wired-only boards must not emit any Wi-Fi step/row in the wizard receipt.
++    assert!(!ob.contains("\"id\":\"wifi\""), "{ob}");
++    assert!(!ob.contains("无线满速配置"), "{ob}");
+     assert!(!ob.contains("WiredOnlyShouldIgnore"), "{ob}");
+     assert!(!ob.contains("12345678"), "{ob}");
+     let _ = fs::remove_dir_all(&dir);
+ }
++
++#[test]
++fn pon_wan_unbound_guard_and_qos_netdev_guard() {
++    let f7 = BoardCapabilities::f7005mv3();
++    // F7005MV3 starts with only br-lan: no device-less WAN / QoS shaper writes.
++    assert!(pon_wan_needs_bind(&f7, ""));
++    assert!(pon_wan_needs_bind(&f7, "   "));
++    assert!(!pon_wan_needs_bind(&f7, "pon.41"));
++    assert!(!pon_wan_needs_bind(&f7, "lan1"));
++    // Non-PON boards keep the legacy behaviour.
++    assert!(!pon_wan_needs_bind(&BoardCapabilities::bpi_r4(), ""));
++    // Other PON boards also need a bound WAN device before the wizard writes WAN.
++    assert!(pon_wan_needs_bind(&BoardCapabilities::g100s_17n3(), ""));
++    // Any explicit WAN device counts as ready; empty only when no wan netdev exists.
++    assert!(wan_live_netdev_ready("pon.41"));
++    assert!(wan_live_netdev_ready("lan1"));
++    if !Path::new("/sys/class/net/wan").exists() && !Path::new("/sys/class/net/pppoe-wan").exists() {
++        assert!(!wan_live_netdev_ready(""));
++    }
++}
+-- 
+2.50.1 (Apple Git-155)
+

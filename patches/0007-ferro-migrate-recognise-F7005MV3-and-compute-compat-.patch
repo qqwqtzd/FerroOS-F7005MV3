@@ -1,7 +1,7 @@
 From e3ceceff01a1423ebc6da8e74fd45bafbe118462 Mon Sep 17 00:00:00 2001
 From: FerroOS F7005MV3 Port <bot@example.invalid>
 Date: Thu, 31 Dec 2026 09:43:53 +0800
-Subject: [PATCH 07/13] ferro-migrate: recognise F7005MV3 and compute compat
+Subject: [PATCH 07/14] ferro-migrate: recognise F7005MV3 and compute compat
  1.0 from 233 MiB UBI
 
 Without this, a zte,f7005mv3 sysroot fell through to the legacy 'has any
