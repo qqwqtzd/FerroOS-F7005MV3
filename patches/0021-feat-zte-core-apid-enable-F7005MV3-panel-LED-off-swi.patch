@@ -1,0 +1,57 @@
+From 0f18ef8957919735e398b838051eceb955fc885a Mon Sep 17 00:00:00 2001
+From: qqwqtzd <4132061+qqwqtzd@users.noreply.github.com>
+Date: Fri, 1 Jan 2027 02:45:09 +0800
+Subject: [PATCH 21/22] feat(zte-core,apid): enable F7005MV3 panel LED off
+ switch
+
+---
+ package/zte/zte-core/files/etc/init.d/ferro-led              | 2 +-
+ .../zte-rs/crates/ferro-apid/src/domains_ops/system/tests.rs | 5 +++++
+ package/zte/zte-rs/crates/ferro-apid/src/snapshot.rs         | 2 +-
+ 3 files changed, 7 insertions(+), 2 deletions(-)
+
+diff --git a/package/zte/zte-core/files/etc/init.d/ferro-led b/package/zte/zte-core/files/etc/init.d/ferro-led
+index 15c11f45..eb78dc3c 100755
+--- a/package/zte/zte-core/files/etc/init.d/ferro-led
++++ b/package/zte/zte-core/files/etc/init.d/ferro-led
+@@ -13,7 +13,7 @@ apply_panel() {
+ 	local root=/sys/class/leds led value off
+ 	read_attr /tmp/sysinfo/board_name
+ 	case "$value" in
+-		zte,g100s-17n3|zte,zxen-g100s-17n3|zte,g100p-17n3-256m|zte,zxen-g100p-17n3-256m|zte,g7715v5|zte,zxhn-g7715v5|zte,zx279133-g7715v5) ;;
++		zte,g100s-17n3|zte,zxen-g100s-17n3|zte,g100p-17n3-256m|zte,zxen-g100p-17n3-256m|zte,g7715v5|zte,zxhn-g7715v5|zte,zx279133-g7715v5|zte,f7005mv3|zte,zxhn-f7005mv3) ;;
+ 		*) [ "$1" = boot ]; return ;;
+ 	esac
+ 	[ -e "$root/green:power/brightness" ] || return 1
+diff --git a/package/zte/zte-rs/crates/ferro-apid/src/domains_ops/system/tests.rs b/package/zte/zte-rs/crates/ferro-apid/src/domains_ops/system/tests.rs
+index c09b0bb5..1dbda1d5 100644
+--- a/package/zte/zte-rs/crates/ferro-apid/src/domains_ops/system/tests.rs
++++ b/package/zte/zte-rs/crates/ferro-apid/src/domains_ops/system/tests.rs
+@@ -173,6 +173,11 @@ fn panel_switch_roundtrips_native_uci_without_touching_individual_leds() {
+         handle_system_general_post(&make_post("/api/system/general", body), &root, b, "led")
+     };
+     assert!(get().contains(r#""led_enabled":true"#));
++    // F7005MV3 exposes the same ferro-led switch (panel LED support enabled).
++    assert!(
++        resp_body(&handle_system_general_get(Some(&root), &BoardCapabilities::f7005mv3()))
++            .contains(r#""led_enabled":true"#)
++    );
+     let before = fs::read(&path).unwrap();
+     for body in [r#"{"action":"set_led"}"#, r#"{"action":"set_led","enabled":"false"}"#,
+         r#"{"action":"set_led","enabled":3}"#] {
+diff --git a/package/zte/zte-rs/crates/ferro-apid/src/snapshot.rs b/package/zte/zte-rs/crates/ferro-apid/src/snapshot.rs
+index 48f31c6d..cd0a6e09 100644
+--- a/package/zte/zte-rs/crates/ferro-apid/src/snapshot.rs
++++ b/package/zte/zte-rs/crates/ferro-apid/src/snapshot.rs
+@@ -1628,7 +1628,7 @@ impl BoardCapabilities {
+             has_sfp_combo: false,
+             has_usb: true,
+             has_fxs: false,
+-            panel_led_supported: false,
++            panel_led_supported: true,
+             wifi_driver: "none",
+             wifi_offload: "none",
+             wifi_chipset: "none",
+-- 
+2.50.1 (Apple Git-155)
+

@@ -51,13 +51,18 @@
 | `0015` | defconfig 编入 `kmod-nft-bridge`，消除启动 `nft_meta_bridge` modprobe 报错 |
 | `0016` | 固件更新修复：OTA 检查不再跨网络下载持事务锁（修本地 Web 上传 409“已有在线 OTA 任务”）；在线 OTA 支持同版本重新构建（seq/version 相同、build_id 不同）；Web 本地上传 409 自动重试、预检失败可显式勾选“强制更新固件”（后端仍校验同机型 tar/kernel FIT/rootfs/分区上限，并需 `sysupgrade --test --force` 通过） |
 | `0017` | F7005MV3 sysupgrade：ubiformat 重建 UBI 分区并创建静态 `rootfs` 卷（与 bootweb 布局一致），rootfs 写成功后再写 kernel，避免 stage2 删除运行中 UBI 卷/ubiblock 的风险 |
+| `0018` | 宽带模式页：按板卡 `lan_ifnames` 过滤并拦截不存在的 `lan5`（F7005MV3 仅 lan1–lan4） |
+| `0019` | `zte-pond`：未进入 O5 前状态由卡住的 `starting` 正确迁移为 `waiting_o5` |
+| `0020` | defconfig 编入 `kmod-usb-ledtrig-usbport`，使 DTS 已定义的 USB1/USB2 状态灯（`green:usb1/usb2`）生效 |
+| `0021` | F7005MV3 启用面板灯光开关：`ferro-led` 识别该板卡，`panel_led_supported=true`（Web 显示关灯开关，与 PON LED 协调） |
+| `0022` | 纯有线界面收尾：总览隐藏 MLO 终端筛选、接口限速隐藏“按 SSID”页签/卡片并改名“按网口限速”、IPTV 文案去除无线措辞 |
 | workflow | `.github/workflows/sync-and-build.yml`（轮询上游 → 打补丁 → 编译 → Release） |
 
 本地验证（2027-01-01）：
-- 17 个补丁对上游 `v6.3.1` `git apply --3way` 通过（`scripts/validate-patches.sh v6.3.1` → OK）。
+- 22 个补丁对上游 `v6.3.1` `git apply --3way` 通过（`scripts/validate-patches.sh v6.3.1` → OK）。
 - `cargo test`：`zte-hal` 12、`zte-ota` **76**、`ferro-migrate` 40、`zte-sqm-engine` 36、`zte-pon-omci` 47 全过；
-  `ferro-apid` 的 `domains_ops::system` 19 用例与 `setup_wizard` 20 用例通过（`ferro-apid` 全量在该环境仍有 7 个
-  `app_store::proxy` 预存在失败 + 2 个 snapshot 测试因 0014 文案变更的预存在失败，与本补丁无关）。
+  `ferro-apid` 的 `domains_ops::system` 19、`wan_mode` 7、`f7005mv3` 2、`setup_wizard` 20 用例通过
+  （`ferro-apid` 全量在该环境仍有 7 个 `app_store::proxy` 预存在失败 + 2 个 snapshot 测试因 0014 文案变更的预存在失败，与本补丁无关）。
 - 前端 `node package/zte/ferro-web/scripts/build.mjs` 构建通过（CI 构建步骤会重新生成 dist）。
 - `python3 -m unittest discover -s tools/multi-board` 8/8 通过；`python3 -c "import yaml; yaml.safe_load(open('.github/workflows/sync-and-build.yml'))"` 通过。
 

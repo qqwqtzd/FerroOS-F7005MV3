@@ -1,0 +1,26 @@
+From 88503ecd4707c9b17d9fe478d7ffe725c1f95c3d Mon Sep 17 00:00:00 2001
+From: qqwqtzd <4132061+qqwqtzd@users.noreply.github.com>
+Date: Fri, 1 Jan 2027 02:45:09 +0800
+Subject: [PATCH 19/22] fix(pon): report waiting_o5 instead of stuck starting
+ before first O5
+
+---
+ package/zte/zte-rs/crates/zte-pon-omci/src/pond/mod.rs | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/package/zte/zte-rs/crates/zte-pon-omci/src/pond/mod.rs b/package/zte/zte-rs/crates/zte-pon-omci/src/pond/mod.rs
+index bc51879e..7a86085d 100644
+--- a/package/zte/zte-rs/crates/zte-pon-omci/src/pond/mod.rs
++++ b/package/zte/zte-rs/crates/zte-pon-omci/src/pond/mod.rs
+@@ -802,7 +802,7 @@ fn sync_kernel_state(
+             push_datapath_to_kernel(ctx, shm);
+             ctx.log_event("state", format!("Left O5 -> state O{}", info.onu_state));
+             state_changed = true;
+-        } else if ctx.backend_state.is_empty() {
++        } else if ctx.backend_state.is_empty() || ctx.backend_state == "starting" {
+             ctx.backend_state = String::from("waiting_o5");
+         }
+         ctx.last_onu_state = info.onu_state;
+-- 
+2.50.1 (Apple Git-155)
+

@@ -1,0 +1,75 @@
+From a710a915467fe9337895375603e9c16dd17dea20 Mon Sep 17 00:00:00 2001
+From: qqwqtzd <4132061+qqwqtzd@users.noreply.github.com>
+Date: Fri, 1 Jan 2027 02:45:09 +0800
+Subject: [PATCH 18/22] fix(wan): hide and reject nonexistent lan5 bridge port
+ on 4-port F7005MV3
+
+---
+ .../zte-rs/crates/ferro-apid/src/wan_mode.rs  | 37 ++++++++++++++++++-
+ 1 file changed, 36 insertions(+), 1 deletion(-)
+
+diff --git a/package/zte/zte-rs/crates/ferro-apid/src/wan_mode.rs b/package/zte/zte-rs/crates/ferro-apid/src/wan_mode.rs
+index f33096f3..bd7b5084 100644
+--- a/package/zte/zte-rs/crates/ferro-apid/src/wan_mode.rs
++++ b/package/zte/zte-rs/crates/ferro-apid/src/wan_mode.rs
+@@ -1299,7 +1299,11 @@ fn render_wan_mode_json(
+     w.key("available_ports");
+     w.begin_arr();
+     for p in &st.available_ports {
+-        w.val_str(p);
++        // Only advertise LAN ports that physically exist on this board (e.g. F7005MV3
++        // has lan1..lan4; lan5 is a G100-only port and must never be offered here).
++        if board.lan_ifnames.is_empty() || board.lan_ifnames.iter().any(|x| *x == p) {
++            w.val_str(p);
++        }
+     }
+     w.end_arr();
+     w.kv_str("lan_ip", &st.lan_ip);
+@@ -1440,6 +1444,20 @@ pub fn handle_wan_mode_post(
+         .map(|s| s.trim().to_ascii_lowercase())
+         .filter(|s| !s.is_empty())
+         .unwrap_or_else(|| DEFAULT_BRIDGE_PORT.to_string());
++    if target_mode == "bridge"
++        && !board.lan_ifnames.is_empty()
++        && !board.lan_ifnames.iter().any(|x| *x == bridge_port)
++    {
++        return HttpResponse::error_json(
++            400,
++            "VALIDATION_ERROR",
++            &format!(
++                "bridge_port 无效（当前机型仅支持 {}）",
++                board.lan_ifnames.join(", ")
++            ),
++            request_id,
++        );
++    }
+     let bridge_vlan_mode = extract_json_string(&body, "bridge_vlan_mode")
+         .map(|s| s.trim().to_ascii_lowercase())
+         .filter(|s| !s.is_empty())
+@@ -1952,6 +1970,23 @@ config device
+         assert!(g.contains(r#""available_ports":["lan1","lan2","lan3","lan5"]"#), "{g}");
+         assert!(!g.contains(r#""br_lan_ports":["lan1","lan2","lan3","lan4""#), "{g}");
+ 
++        // A 4-port board (F7005MV3) must not advertise or accept the G100-only lan5.
++        let f7_board = BoardCapabilities::f7005mv3();
++        let g7 = String::from_utf8_lossy(&handle_wan_mode_get(Some(&dir), &f7_board).body).to_string();
++        assert!(
++            g7.contains(r#""available_ports":["lan1","lan2","lan3"]"#),
++            "{g7}"
++        );
++        assert!(!g7.contains(r#""available_ports":["lan1","lan2","lan3","lan5"]"#), "{g7}");
++        let bad7 = handle_wan_mode_post(
++            &make_req(r#"{"mode":"bridge","bridge_port":"lan5"}"#),
++            Some(&dir),
++            &f7_board,
++            "b-f7-lan5",
++        );
++        assert_eq!(bad7.status, 400);
++        assert!(String::from_utf8_lossy(&bad7.body).contains("bridge_port 无效"), "{}", String::from_utf8_lossy(&bad7.body));
++
+         let bad = handle_wan_mode_post(
+             &make_req(r#"{"mode":"bridge","bridge_port":"lan4"}"#),
+             Some(&dir),
+-- 
+2.50.1 (Apple Git-155)
+
