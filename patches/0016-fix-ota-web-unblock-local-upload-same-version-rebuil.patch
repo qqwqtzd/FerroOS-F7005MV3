@@ -1,0 +1,1460 @@
+From e5bc9d5e0409222bb1e620727ee8cf2538b12af8 Mon Sep 17 00:00:00 2001
+From: qqwqtzd <4132061+qqwqtzd@users.noreply.github.com>
+Date: Fri, 1 Jan 2027 02:20:11 +0800
+Subject: [PATCH 16/17] fix(ota,web): unblock local upload; same-version
+ rebuild OTA; guarded force flash
+
+---
+ .../zte/ferro-web/src/views/system/index.js   |  77 +++-
+ .../zte-rs/crates/ferro-apid/src/backend.rs   |  10 +
+ .../ferro-apid/src/domains_ops/system/ota.rs  | 364 ++++++++++++++++--
+ .../src/domains_ops/system/tests.rs           | 136 ++++++-
+ .../zte/zte-rs/crates/zte-ota/src/board.rs    |  16 +
+ .../zte/zte-rs/crates/zte-ota/src/engine.rs   | 187 ++++++++-
+ .../zte/zte-rs/crates/zte-ota/src/state.rs    |   8 +
+ .../zte-rs/crates/zte-ota/src/transaction.rs  |  49 ++-
+ 8 files changed, 781 insertions(+), 66 deletions(-)
+
+diff --git a/package/zte/ferro-web/src/views/system/index.js b/package/zte/ferro-web/src/views/system/index.js
+index 127569f2..9cca06c6 100644
+--- a/package/zte/ferro-web/src/views/system/index.js
++++ b/package/zte/ferro-web/src/views/system/index.js
+@@ -297,7 +297,10 @@ async function uploadBin(ctx, url, buf, { signal, ct = 'application/octet-stream
+   }
+   if (!res.ok) {
+     on401(ctx, res);
+-    throw new Error(d?.message || d?.error || `上传失败 (HTTP ${res.status})`);
++    const err = new Error(d?.message || d?.error || `上传失败 (HTTP ${res.status})`);
++    err.status = res.status;
++    err.code = d?.code || '';
++    throw err;
+   }
+   return d || { ok: true };
+ }
+@@ -648,6 +651,7 @@ function localFlashCard(ctx, ota, g) {
+   let err = '';
+   let stg = null;
+   let keep = true;
++  let force = false;
+   let ctrl = null;
+   let seq = 0;
+   let stopP = null;
+@@ -681,6 +685,7 @@ function localFlashCard(ctx, ota, g) {
+     ph = 'idle';
+     err = '';
+     stg = null;
++    force = false;
+     await clrSrv();
+     ctx.store.toast('已取消上传并清理临时固件文件', 'warn');
+     paint();
+@@ -737,7 +742,24 @@ function localFlashCard(ctx, ota, g) {
+           note = '正在完成完整性校验与硬件兼容性预检…';
+           paint();
+         }
+-        last = await uploadBin(ctx, `/api/system/ota/upload?offset=${off}&total=${sz}&filename=${encodeURIComponent(name)}&final=${fin}`, buf, { signal: ac?.signal });
++        const url = `/api/system/ota/upload?offset=${off}&total=${sz}&filename=${encodeURIComponent(name)}&final=${fin}`;
++        // Background OTA checks are short-lived; retry transient 409/503 contention
++        // instead of failing the whole upload with a misleading validation error.
++        for (let attempt = 0; ; attempt += 1) {
++          try {
++            last = await uploadBin(ctx, url, buf, { signal: ac?.signal });
++            break;
++          } catch (ue) {
++            const transient = ue?.status === 409 || ue?.status === 503;
++            if (!transient || attempt >= 7) throw ue;
++            note = `更新任务占用中，${2 + attempt}s 后自动重试（${attempt + 1}/8）…`;
++            paint();
++            await new Promise((r) => setTimeout(r, (2 + attempt) * 1000));
++            if (my !== seq || ac?.signal?.aborted) return;
++            note = '正在分片上传至内存暂存区…';
++            paint();
++          }
++        }
+         if (my !== seq || ac?.signal?.aborted) return;
+         done = end;
+         if (!fin) paint();
+@@ -747,7 +769,8 @@ function localFlashCard(ctx, ota, g) {
+       stg = last || {};
+       ph = 'staged';
+       keep = true;
+-      ctx.store.toast(stg.sysupgrade_test_ok ? '本地固件兼容性预检通过' : '固件未通过兼容性校验', stg.sysupgrade_test_ok ? 'ok' : 'danger');
++      force = false;
++      ctx.store.toast(stg.sysupgrade_test_ok ? '本地固件兼容性预检通过' : '固件未通过兼容性校验，可按需勾选强制更新', stg.sysupgrade_test_ok ? 'ok' : 'danger');
+       paint();
+     } catch (e) {
+       if (my !== seq || e?.name === 'AbortError') return;
+@@ -761,7 +784,9 @@ function localFlashCard(ctx, ota, g) {
+   }
+ 
+   function confirmFlash() {
+-    if (!stg?.sysupgrade_test_ok || dis) return;
++    const preOk = Boolean(stg?.sysupgrade_test_ok);
++    const useForce = !preOk && force;
++    if ((!preOk && !useForce) || dis) return;
+     const eBox = h('div', null);
+     const go = mkB('确认立即刷写', 'btn-danger', async () => {
+       clr(eBox);
+@@ -769,7 +794,7 @@ function localFlashCard(ctx, ota, g) {
+       go.textContent = '刷写中…';
+       try {
+         const prevBootId = await readBootId();
+-        const r = await ctx.api.post('/api/system/ota/flash', { expected_sha256: stg.sha256, keep_config: Boolean(keep) }, { timeoutMs: 60000 });
++        const r = await ctx.api.post('/api/system/ota/flash', { expected_sha256: stg.sha256, keep_config: Boolean(keep), force: useForce }, { timeoutMs: 60000 });
+         ctx.store.closeModal();
+         if (stopP) stopP();
+         ph = 'flashing';
+@@ -777,7 +802,7 @@ function localFlashCard(ctx, ota, g) {
+           waitSec: 90,
+           prevBootId,
+           title: '正在写入新固件并重启，请勿切断电源！',
+-          detail: `${(r?.keep_config ?? keep) ? '保留当前配置与已装插件列表' : '清除配置恢复初始设置'} · 校验指纹 ${String(r?.sha256 || stg.sha256 || '').slice(0, 16)}…`,
++          detail: `${(r?.keep_config ?? keep) ? '保留当前配置与已装插件列表' : '清除配置恢复初始设置'}${useForce ? ' · 强制更新模式' : ''} · 校验指纹 ${String(r?.sha256 || stg.sha256 || '').slice(0, 16)}…`,
+           onBadge: setB,
+         });
+       } catch (e) {
+@@ -791,12 +816,14 @@ function localFlashCard(ctx, ota, g) {
+       stk(
+         12,
+         A('danger', '升级期间请勿断电', keep ? '将写入新固件并无损保留现有宽带、无线与防火墙配置，耗时约 90 秒。' : '将清空全部个人配置并恢复出厂默认，请确认已完成配置备份！'),
++        useForce ? A('warn', '已启用强制更新（跳过兼容性校验）', '后端仍会校验镜像为本机型的合法 sysupgrade 包且分区尺寸不越界；若预检仍不通过会被直接拦截。请自行承担风险。') : null,
+         eBox,
+         kv([
+           ['固件文件名', stg.filename || fName, MN_B],
+           ['固件体积', fmtBytes(stg.size_bytes || tot), MN],
+           ['SHA-256 指纹', stg.sha256 || '--', MN_S],
+           ['升级策略', keep ? '保留当前配置' : '清除全部配置'],
++          ['兼容性预检', useForce ? '已强制忽略失败项' : '通过'],
+         ])
+       ),
+       mFoot(ctx, go)
+@@ -828,12 +855,12 @@ function localFlashCard(ctx, ota, g) {
+     if (ph === 'staged' && stg) {
+       const ok = Boolean(stg.sysupgrade_test_ok);
+       setB(ok ? 'ok' : 'danger', ok ? '预检通过' : '预检未通过');
+-      const chk = h('input', { type: 'checkbox', class: 'apple-switch', checked: keep, disabled: !ok || dis });
++      const chk = h('input', { type: 'checkbox', class: 'apple-switch', checked: keep, disabled: dis || (!ok && !force) });
+       chk.checked = keep;
+       chk.addEventListener('change', () => {
+         keep = Boolean(chk.checked);
+       });
+-      host.appendChild(A(ok ? 'ok' : 'danger', ok ? '固件签名与机型兼容性校验通过' : '固件兼容性校验未通过', ok ? '已验证镜像完整且适配当前硬件，可安全升级。' : '当前镜像与本机硬件或分区不匹配，已拦截刷写。'));
++      host.appendChild(A(ok ? 'ok' : 'danger', ok ? '固件签名与机型兼容性校验通过' : '固件兼容性校验未通过', ok ? '已验证镜像完整且适配当前硬件，可安全升级。' : '自动预检未通过；可勾选下方“强制更新固件”忽略兼容性校验失败项（仅同机型合法镜像可通过后端二次安全校验）。'));
+       host.appendChild(
+         kv([
+           ['固件文件', stg.filename || fName, MN_B],
+@@ -846,6 +873,15 @@ function localFlashCard(ctx, ota, g) {
+         host.appendChild(h('pre', { class: 'code-block', style: { maxHeight: '100px' } }, String(stg.test_output).trim()));
+       }
+       host.appendChild(swRow('保留当前配置', '保留宽带账号、Wi-Fi 密码、端口转发及插件配置', chk));
++      if (!ok) {
++        const fChk = h('input', { type: 'checkbox', class: 'apple-switch', checked: force, disabled: dis });
++        fChk.checked = force;
++        fChk.addEventListener('change', () => {
++          force = Boolean(fChk.checked);
++          paint();
++        });
++        host.appendChild(swRow('强制更新固件（风险自负）', '跳过兼容性校验失败项；后端仍会核对同机型 sysupgrade 包、kernel FIT 与分区尺寸，不满足则拒绝刷写', fChk));
++      }
+       host.appendChild(
+         h(
+           'div',
+@@ -856,6 +892,7 @@ function localFlashCard(ctx, ota, g) {
+             async () => {
+               await clrSrv();
+               stg = null;
++              force = false;
+               ph = 'idle';
+               err = '';
+               ctx.store.toast('已清除暂存固件', 'info');
+@@ -863,13 +900,13 @@ function localFlashCard(ctx, ota, g) {
+             },
+             { disabled: locked }
+           ),
+-          mkB('立即刷写并重启', 'btn-primary', confirmFlash, { disabled: !ok || dis })
++          mkB('立即刷写并重启', 'btn-primary', confirmFlash, { disabled: dis || (!ok && !force) })
+         )
+       );
+       return;
+     }
+     setB(dis || ota.boot_confirmed == null ? 'muted' : ota.boot_confirmed ? 'ok' : 'warn', locked ? '回放只读' : nandRo ? '只读保护' : ota.boot_confirmed == null ? '启动状态未知' : ota.boot_confirmed ? '分区正常' : '启动待确认');
+-    if (err) host.appendChild(A('danger', '本地固件校验未通过', err));
++    if (err) host.appendChild(A('danger', '本地固件上传失败', err));
+     if (nandRo) host.appendChild(A('warn', '闪存只读保护已开启', '当前硬件闪存处于只读保护模式，已锁定刷写操作。'));
+     const dz = h(
+       'div',
+@@ -1196,6 +1233,8 @@ async function otaTab(ctx, reload, stateRef) {
+   function startUpgrade() {
+     if (disposed || locked || nandRo) return;
+     const nv = fVer(st.latest_version || st.target_version || '新版本');
++    const sameVer = fVer(st.latest_version || '') === fVer(st.current_version || '');
++    const nvShow = sameVer ? `${nv}（同版本重新构建 ${String(st.latest_build_id || '').slice(0, 8)}）` : nv;
+     const go = mkB('开始下载并升级', 'btn-primary', async () => {
+       ctx.store.closeModal();
+       stopP();
+@@ -1220,10 +1259,10 @@ async function otaTab(ctx, reload, stateRef) {
+       }
+     });
+     ctx.store.openModal(
+-      `确认在线升级至 ${nv}`,
++      `确认在线升级至 ${nvShow}`,
+       stk(
+         12,
+-        A(keep ? 'warn' : 'danger', '升级期间请保持供电稳定', `${fVer(st.current_version)} → ${nv}（${keep ? '保留当前配置' : '清除配置恢复默认'}），下载校验通过后自动写入重启。`),
++        A(keep ? 'warn' : 'danger', '升级期间请保持供电稳定', `${fVer(st.current_version)} → ${nvShow}（${keep ? '保留当前配置' : '清除配置恢复默认'}），下载校验通过后自动写入重启。`),
+         st.release_notes ? h('div', { class: 'ota-notes' }, st.release_notes) : null
+       ),
+       mFoot(ctx, go)
+@@ -1335,6 +1374,12 @@ async function otaTab(ctx, reload, stateRef) {
+       items.push(A('warn', `更新状态提醒${at ? `（${at}）` : ''}`, String(s.state_error || s.check_error || s.error || '在线升级检测异常')));
+     }
+     if (s.update_available && nv) {
++      const sameVer = fVer(nv) === vL;
++      const shortB = (x) => (x ? String(x).slice(0, 8) : '');
++      const nvLabel = sameVer
++        ? `${fVer(nv)}（同版本重新构建 ${shortB(s.latest_build_id)}）`
++        : fVer(nv);
++      const vLabel = sameVer && s.current_build_id ? `${vL} (${shortB(s.current_build_id)})` : vL;
+       const guardErr = nandRo
+         ? '闪存只读保护已开启，禁止刷写'
+         : s.board_supported === false
+@@ -1351,8 +1396,8 @@ async function otaTab(ctx, reload, stateRef) {
+           h(
+             'div',
+             { class: 'spread' },
+-            h('strong', { style: { color: 'var(--accent)' } }, `发现新版本 ${fVer(nv)}${+s.download_size > 0 ? ` · ${fmtBytes(s.download_size)}` : ''}${at ? `（${at}）` : ''}`),
+-            B('info', `${vL} → ${fVer(nv)}`)
++            h('strong', { style: { color: 'var(--accent)' } }, `发现${sameVer ? '同版本重新构建' : '新版本'} ${nvLabel}${+s.download_size > 0 ? ` · ${fmtBytes(s.download_size)}` : ''}${at ? `（${at}）` : ''}`),
++            B('info', `${vLabel} → ${sameVer ? `${fVer(nv)} (${shortB(s.latest_build_id)})` : fVer(nv)}`)
+           ),
+           s.release_notes || s.message ? h('div', { class: 'ota-notes' }, s.release_notes || s.message) : null,
+           guardErr ? h('span', { class: 'hint', style: { color: 'var(--red)' } }, guardErr) : null,
+@@ -1395,7 +1440,9 @@ async function otaTab(ctx, reload, stateRef) {
+         const ok = +(st.checked_at || 0) > 0;
+         ctx.store.toast(
+           st.update_available
+-            ? `发现新版本：${fVer(st.latest_version)}`
++            ? (st.same_version_rebuild
++                ? `发现同版本重新构建：${fVer(st.latest_version)} (${String(st.latest_build_id || '').slice(0, 8)})`
++                : `发现新版本：${fVer(st.latest_version)}`)
+             : hasE
+               ? `检查异常：${st.check_error || st.error}`
+               : ok
+diff --git a/package/zte/zte-rs/crates/ferro-apid/src/backend.rs b/package/zte/zte-rs/crates/ferro-apid/src/backend.rs
+index af288256..767a036e 100644
+--- a/package/zte/zte-rs/crates/ferro-apid/src/backend.rs
++++ b/package/zte/zte-rs/crates/ferro-apid/src/backend.rs
+@@ -4153,6 +4153,7 @@ fn ota_status_response(
+     );
+     w.kv_str("layout_description", &dev.layout_description);
+     w.kv_str("current_version", &dev.current_version);
++    w.kv_str("current_build_id", &dev.current_build_id);
+     w.kv_str("phase", state.phase.as_str());
+     if let Some((_, message, request_id)) = &cancel_error {
+         w.kv_bool("ok", false);
+@@ -4168,6 +4169,13 @@ fn ota_status_response(
+     if let Some(ref cc) = check_cache {
+         w.kv_bool("update_available", cc.update_available);
+         w.kv_opt_str("latest_version", cc.latest_version.as_deref());
++        w.kv_opt_str("latest_build_id", cc.latest_build_id.as_deref());
++        w.kv_bool(
++            "same_version_rebuild",
++            cc.update_available
++                && cc.current_version == cc.latest_version.as_deref().unwrap_or("")
++                && !dev.current_build_id.is_empty(),
++        );
+         w.kv_u64("checked_at", cc.checked_at);
+         w.kv_opt_str("release_notes", cc.notes.as_deref());
+         w.kv_opt_str(
+@@ -4184,6 +4192,8 @@ fn ota_status_response(
+     } else {
+         w.kv_bool("update_available", false);
+         w.kv_null("latest_version");
++        w.kv_null("latest_build_id");
++        w.kv_bool("same_version_rebuild", false);
+         w.kv_u64("checked_at", 0);
+         w.kv_null("release_notes");
+         w.kv_opt_str("check_error", check_err_override);
+diff --git a/package/zte/zte-rs/crates/ferro-apid/src/domains_ops/system/ota.rs b/package/zte/zte-rs/crates/ferro-apid/src/domains_ops/system/ota.rs
+index e4fa3b11..21890da1 100644
+--- a/package/zte/zte-rs/crates/ferro-apid/src/domains_ops/system/ota.rs
++++ b/package/zte/zte-rs/crates/ferro-apid/src/domains_ops/system/ota.rs
+@@ -4,7 +4,7 @@
+ 
+ use std::collections::BTreeMap;
+ use std::fs::{self, OpenOptions};
+-use std::io::Write;
++use std::io::{Read, Seek, SeekFrom, Write};
+ use std::os::unix::fs::PermissionsExt;
+ use std::os::unix::process::CommandExt;
+ use std::path::{Path, PathBuf};
+@@ -133,18 +133,25 @@ pub(super) fn truncate_utf8(s: &str, max_bytes: usize) -> String {
+     s[..end].to_string()
+ }
+ 
+-fn run_live_sysupgrade_test_with_mode(firmware_path: &Path, keep_config: bool) -> (bool, String) {
++fn run_live_sysupgrade_test_with_mode(
++    firmware_path: &Path,
++    keep_config: bool,
++    force: bool,
++) -> (bool, String) {
+     if !Path::new("/sbin/sysupgrade").exists() {
+         return (false, "/sbin/sysupgrade 不存在，无法执行兼容性校验".to_string());
+     }
+     let Some(path_str) = firmware_path.to_str() else {
+         return (false, "固件路径非有效 UTF-8".to_string());
+     };
+-    let args: Vec<&str> = if keep_config {
+-        vec!["--test", path_str]
+-    } else {
+-        vec!["--test", "-n", path_str]
+-    };
++    let mut args: Vec<&str> = vec!["--test"];
++    if !keep_config {
++        args.push("-n");
++    }
++    if force {
++        args.push("--force");
++    }
++    args.push(path_str);
+     match crate::live_hw::run_cmd_capture_timeout(
+         "/sbin/sysupgrade",
+         &args,
+@@ -177,7 +184,250 @@ fn run_live_sysupgrade_test_with_mode(firmware_path: &Path, keep_config: bool) -
+ }
+ 
+ fn run_live_sysupgrade_test(firmware_path: &Path) -> (bool, String) {
+-    run_live_sysupgrade_test_with_mode(firmware_path, true)
++    run_live_sysupgrade_test_with_mode(firmware_path, true, false)
++}
++
++fn tar_cstr(bytes: &[u8]) -> String {
++    let end = bytes.iter().position(|&b| b == 0).unwrap_or(bytes.len());
++    String::from_utf8_lossy(&bytes[..end]).trim().to_string()
++}
++
++fn tar_octal(bytes: &[u8]) -> Option<u64> {
++    if bytes.first().is_some_and(|b| b & 0x80 != 0) {
++        let mut v: u64 = 0;
++        for &b in &bytes[1..] {
++            v = v.checked_mul(256)?.checked_add(b as u64)?;
++        }
++        return Some(v);
++    }
++    let text: String = bytes
++        .iter()
++        .take_while(|&&b| b != 0)
++        .map(|&b| b as char)
++        .collect();
++    let t = text.trim();
++    if t.is_empty() {
++        return Some(0);
++    }
++    u64::from_str_radix(t, 8).ok()
++}
++
++struct TarEntry {
++    name: String,
++    size: u64,
++    data_offset: u64,
++}
++
++fn scan_tar_entries(firmware: &Path) -> Result<Vec<TarEntry>, String> {
++    let mut f = fs::File::open(firmware).map_err(|e| format!("无法读取固件文件: {e}"))?;
++    let len = f.metadata().map_err(|e| e.to_string())?.len();
++    let mut entries = Vec::new();
++    let mut off: u64 = 0;
++    let mut hdr = [0u8; 512];
++    loop {
++        if off + 512 > len {
++            break;
++        }
++        f.seek(SeekFrom::Start(off)).map_err(|e| e.to_string())?;
++        f.read_exact(&mut hdr).map_err(|e| e.to_string())?;
++        if hdr.iter().all(|&b| b == 0) {
++            break;
++        }
++        let chk_text = tar_octal(&hdr[148..156]).ok_or("固件 tar 头校验和无效")?;
++        let chk_calc: u64 = hdr
++            .iter()
++            .enumerate()
++            .map(|(i, &b)| {
++                if (148..156).contains(&i) {
++                    b' ' as u64
++                } else {
++                    b as u64
++                }
++            })
++            .sum();
++        if chk_calc != chk_text {
++            return Err("固件 tar 头校验和无效".into());
++        }
++        let name = tar_cstr(&hdr[0..100]);
++        let prefix = tar_cstr(&hdr[345..500]);
++        let full = if prefix.is_empty() {
++            name
++        } else {
++            format!("{prefix}/{name}")
++        };
++        let size = tar_octal(&hdr[124..136]).ok_or("固件 tar 条目大小无效")?;
++        let typeflag = hdr[156];
++        let data_offset = off + 512;
++        if typeflag == b'0' || typeflag == 0 {
++            entries.push(TarEntry {
++                name: full,
++                size,
++                data_offset,
++            });
++        }
++        if entries.len() > 4096 {
++            return Err("固件 tar 条目过多".into());
++        }
++        let padded = size
++            .checked_add(511)
++            .ok_or("固件 tar 大小溢出")?
++            / 512
++            * 512;
++        off = data_offset
++            .checked_add(padded)
++            .ok_or("固件 tar 越界")?;
++    }
++    if entries.is_empty() {
++        return Err("固件不是有效的 sysupgrade tar 包".into());
++    }
++    Ok(entries)
++}
++
++fn board_dir_matches(tar_dir: &str, live_board: &str) -> bool {
++    let Some(rest) = tar_dir.strip_prefix("sysupgrade-") else {
++        return false;
++    };
++    rest == live_board.replace(',', "_") || rest == live_board.replace('_', ",")
++}
++
++/// Strict structural guard used only when the operator explicitly requests a force flash.
++/// Even with `-F`, the uploaded image must be a same-board sysupgrade tar whose kernel FIT
++/// and rootfs image fit the live MTD partitions. This blocks cross-board or corrupt images
++/// that `sysupgrade -F` alone would accept (OpenWrt's fwtool failure is forceable).
++pub(super) fn force_image_guard(
++    firmware: &Path,
++    live_board: &str,
++    kernel_limit: u64,
++    rootfs_limit: u64,
++) -> Result<(), String> {
++    let live_board = live_board.trim();
++    if live_board.is_empty() {
++        return Err("无法识别当前机型，禁止强制刷写".into());
++    }
++    if kernel_limit == 0 || rootfs_limit == 0 {
++        return Err("无法读取本机 kernel/rootfs 分区上限，禁止强制刷写".into());
++    }
++    let mut f = fs::File::open(firmware).map_err(|e| format!("无法读取固件文件: {e}"))?;
++    let mut magic = [0u8; 2];
++    if f.read_exact(&mut magic).is_ok() && magic == [0x1f, 0x8b] {
++        return Err("强制更新仅支持未压缩的 sysupgrade tar 镜像".into());
++    }
++    let entries = scan_tar_entries(firmware)?;
++    let norm = |n: &str| n.trim_start_matches("./").to_string();
++    let control = entries
++        .iter()
++        .find(|e| norm(&e.name).ends_with("/CONTROL"))
++        .ok_or("固件缺少 sysupgrade CONTROL 文件，禁止强制刷写")?;
++    let dir = norm(&control.name)
++        .trim_end_matches("/CONTROL")
++        .to_string();
++    if !board_dir_matches(&dir, live_board) {
++        return Err(format!(
++            "固件机型目录 {dir} 与当前机型 {live_board} 不匹配，禁止强制刷写"
++        ));
++    }
++    if control.size == 0 {
++        return Err("固件 CONTROL 文件为空，禁止强制刷写".into());
++    }
++    let kernel = entries
++        .iter()
++        .find(|e| norm(&e.name) == format!("{dir}/kernel"))
++        .ok_or("固件缺少 kernel 分区镜像，禁止强制刷写")?;
++    let root = entries
++        .iter()
++        .find(|e| norm(&e.name) == format!("{dir}/root"))
++        .ok_or("固件缺少 rootfs 镜像，禁止强制刷写")?;
++    if kernel.size < 4096 || kernel.size > kernel_limit {
++        return Err(format!(
++            "kernel 镜像大小 {} 超出本机分区上限 {kernel_limit}，禁止强制刷写",
++            kernel.size
++        ));
++    }
++    if root.size < 4096 || root.size > rootfs_limit {
++        return Err(format!(
++            "rootfs 镜像大小 {} 超出本机分区上限 {rootfs_limit}，禁止强制刷写",
++            root.size
++        ));
++    }
++    let mut head = [0u8; 4];
++    f.seek(SeekFrom::Start(kernel.data_offset))
++        .map_err(|e| e.to_string())?;
++    f.read_exact(&mut head).map_err(|e| e.to_string())?;
++    if head != [0xd0, 0x0d, 0xfe, 0xed] {
++        return Err("kernel 不是有效的 FIT 镜像，禁止强制刷写".into());
++    }
++    f.seek(SeekFrom::Start(root.data_offset))
++        .map_err(|e| e.to_string())?;
++    f.read_exact(&mut head).map_err(|e| e.to_string())?;
++    let root_ok = &head == b"hsqs" || &head == b"UBI#" || head == [0x31, 0x18, 0x10, 0x06];
++    if !root_ok {
++        return Err("rootfs 不是有效的 SquashFS/UBI/UBIFS 镜像，禁止强制刷写".into());
++    }
++    Ok(())
++}
++
++fn live_board_name() -> String {
++    if let Ok(s) = fs::read_to_string("/tmp/sysinfo/board_name") {
++        let t = s.trim();
++        if !t.is_empty() {
++            return t.to_string();
++        }
++    }
++    if let Ok(bytes) = fs::read("/proc/device-tree/compatible") {
++        if let Some(first) = bytes.split(|&b| b == 0).next() {
++            let t = String::from_utf8_lossy(first);
++            let t = t.trim();
++            if !t.is_empty() {
++                return t.to_string();
++            }
++        }
++    }
++    String::new()
++}
++
++fn live_mtd_partition_limit(part: &str) -> Option<u64> {
++    let text = fs::read_to_string("/proc/mtd").ok()?;
++    for line in text.lines() {
++        let cols: Vec<&str> = line.split_whitespace().collect();
++        if cols.len() < 4 {
++            continue;
++        }
++        let name = cols[3].trim_matches('"');
++        if name == part {
++            return u64::from_str_radix(cols[1], 16).ok();
++        }
++    }
++    None
++}
++
++fn force_local_image_guard(
++    firmware: &Path,
++    board: &BoardCapabilities,
++) -> Result<(), String> {
++    // Only standard single-UBI NAND sysupgrade-tar boards are eligible. G100 boards use
++    // a vendor-specific dual-slot transaction path and are never force-flashed here.
++    let standard_nand = matches!(
++        board.flash_topology,
++        zte_ota::board::FlashTopology::SingleUbiNoRescue
++            | zte_ota::board::FlashTopology::SingleUbiWithRescue
++    ) && !board.board_id.starts_with("g100");
++    if !standard_nand || board.nand_read_only_guard {
++        return Err("当前机型不支持强制刷写".into());
++    }
++    let live_board = {
++        let detected = live_board_name();
++        if detected.is_empty() {
++            board.compatible.clone()
++        } else {
++            detected
++        }
++    };
++    let kernel_limit =
++        live_mtd_partition_limit("kernel").ok_or("无法读取 kernel 分区大小，禁止强制刷写")?;
++    let rootfs_limit = live_mtd_partition_limit("ubi")
++        .or_else(|| live_mtd_partition_limit("rootfs"))
++        .ok_or("无法读取 rootfs/ubi 分区大小，禁止强制刷写")?;
++    force_image_guard(firmware, &live_board, kernel_limit, rootfs_limit)
+ }
+ 
+ const OTA_HANDOFF_GRACE_SECS: u64 = 60;
+@@ -197,7 +447,9 @@ pub(super) fn reap_sysupgrade_and_hold_lock(
+     }
+ }
+ 
+-/// Spawn detached session-isolated delayed `/sbin/sysupgrade [-n] <firmware>` without `-F`.
++/// Spawn detached session-isolated delayed `/sbin/sysupgrade [-n] [-F] <firmware>`.
++/// `-F` is only ever passed after the caller has explicitly requested a force flash, passed
++/// the strict same-board/partition structural guard, and passed `sysupgrade --test --force`.
+ /// Holds the unified `zte-ota` `FileLock` in a lightweight reaper thread for the lifetime of the
+ /// child process PLUS a 60s post-handoff grace window on exit `0` so concurrent Web uploads and
+ /// online `zte-ota` operations cannot delete `/tmp/ferro-firmware.bin` before `stage2` reads it.
+@@ -205,6 +457,7 @@ fn spawn_detached_sysupgrade(
+     firmware_path: &Path,
+     tx_lock: FileLock,
+     keep_config: bool,
++    force: bool,
+ ) -> Result<(), String> {
+     extern "C" {
+         fn setsid() -> std::os::raw::c_int;
+@@ -212,11 +465,19 @@ fn spawn_detached_sysupgrade(
+     let Some(path_str) = firmware_path.to_str() else {
+         return Err("固件路径非有效 UTF-8".to_string());
+     };
+-    // STRICT ANTI-BRICK INVARIANT: NEVER pass `-F` / `--force` to sysupgrade!
+-    let shell_cmd = if keep_config {
+-        format!("sleep 2 && /sbin/sysupgrade \"$1\" 2>{OTA_FLASH_ERR_LOG_PATH}")
+-    } else {
+-        format!("sleep 2 && /sbin/sysupgrade -n \"$1\" 2>{OTA_FLASH_ERR_LOG_PATH}")
++    let shell_cmd = match (keep_config, force) {
++        (true, false) => {
++            format!("sleep 2 && /sbin/sysupgrade \"$1\" 2>{OTA_FLASH_ERR_LOG_PATH}")
++        }
++        (false, false) => {
++            format!("sleep 2 && /sbin/sysupgrade -n \"$1\" 2>{OTA_FLASH_ERR_LOG_PATH}")
++        }
++        (true, true) => {
++            format!("sleep 2 && /sbin/sysupgrade -F \"$1\" 2>{OTA_FLASH_ERR_LOG_PATH}")
++        }
++        (false, true) => {
++            format!("sleep 2 && /sbin/sysupgrade -n -F \"$1\" 2>{OTA_FLASH_ERR_LOG_PATH}")
++        }
+     };
+     let mut cmd = Command::new("sh");
+     cmd.args(["-c", &shell_cmd, "_", path_str])
+@@ -635,7 +896,8 @@ fn ota_flash_impl_with_mode_dyn(
+     board: &BoardCapabilities,
+     request_id: &str,
+     work_dir: &Path,
+-    sysupgrade_tester: &dyn Fn(&Path, bool) -> (bool, String),
++    sysupgrade_tester: &dyn Fn(&Path, bool, bool) -> (bool, String),
++    force_guard: &dyn Fn(&Path, &BoardCapabilities) -> Result<(), String>,
+     allow_live_flash: bool,
+ ) -> HttpResponse {
+     if board.nand_read_only_guard {
+@@ -661,6 +923,7 @@ fn ota_flash_impl_with_mode_dyn(
+         );
+     }
+     let keep_config = extract_json_bool_flex(body, "keep_config").unwrap_or(true);
++    let force = extract_json_bool_flex(body, "force").unwrap_or(false);
+ 
+     let _guard = OTA_UPLOAD_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+     let tx_lock = match try_acquire_ota_tx_lock(work_dir) {
+@@ -713,16 +976,39 @@ fn ota_flash_impl_with_mode_dyn(
+         );
+     }
+ 
+-    // Re-verify sysupgrade --test immediately before flashing (NEVER bypass compat_version with -F)
+-    let (test_ok, test_output) = sysupgrade_tester(&final_path, keep_config);
++    // Re-verify sysupgrade --test immediately before flashing. With `force=true` the
++    // operator explicitly opts into bypassing the metadata/compat check, but the strict
++    // same-board/partition structural guard and `sysupgrade --test --force` must still pass.
++    if force {
++        if let Err(reason) = force_guard(&final_path, board) {
++            return HttpResponse::error_json_reason(
++                409,
++                "FORCE_GUARD_FAILED",
++                "强制刷写安全校验未通过，已拒绝刷写",
++                request_id,
++                &reason,
++            );
++        }
++    }
++    let (test_ok, test_output) = sysupgrade_tester(&final_path, keep_config, force);
+     if !test_ok {
+-        return HttpResponse::error_json_reason(
+-            409,
+-            "COMPAT_CHECK_FAILED",
+-            "sysupgrade --test 兼容性校验未通过，严禁强制刷入（防砖保护已拦截）",
+-            request_id,
+-            &test_output,
+-        );
++        return if force {
++            HttpResponse::error_json_reason(
++                409,
++                "FORCE_CHECK_FAILED",
++                "强制刷写预检仍未通过（镜像不可强制安装），已拦截",
++                request_id,
++                &test_output,
++            )
++        } else {
++            HttpResponse::error_json_reason(
++                409,
++                "COMPAT_CHECK_FAILED",
++                "sysupgrade --test 兼容性校验未通过，严禁强制刷入（防砖保护已拦截）",
++                request_id,
++                &test_output,
++            )
++        };
+     }
+ 
+     if allow_live_flash {
+@@ -741,7 +1027,7 @@ fn ota_flash_impl_with_mode_dyn(
+                 );
+             }
+         }
+-        if let Err(e) = spawn_detached_sysupgrade(&final_path, tx_lock, keep_config) {
++        if let Err(e) = spawn_detached_sysupgrade(&final_path, tx_lock, keep_config, force) {
+             return HttpResponse::error_json(500, "INTERNAL_ERROR", &e, request_id);
+         }
+     }
+@@ -760,7 +1046,7 @@ fn ota_flash_impl_with_mode_dyn(
+         sampled_mono_ms: monotonic_ms(),
+         ttl_ms: 2000,
+         summary: format!(
+-            "local firmware flash accepted ({size_bytes} bytes, keep_config={keep_config}, compat_version={}, no -F)",
++            "local firmware flash accepted ({size_bytes} bytes, keep_config={keep_config}, force={force}, compat_version={})",
+             board.compat_version
+         ),
+     };
+@@ -771,6 +1057,7 @@ fn ota_flash_impl_with_mode_dyn(
+     w.kv_bool("ok", true);
+     w.kv_bool("flashing", true);
+     w.kv_bool("keep_config", keep_config);
++    w.kv_bool("force", force);
+     w.kv_str("sha256", &actual_sha);
+     w.kv_str("compat_version", &board.compat_version);
+     w.key("receipt");
+@@ -794,7 +1081,29 @@ pub(super) fn ota_flash_impl(
+         board,
+         request_id,
+         work_dir,
+-        &|p, _keep| sysupgrade_tester(p),
++        &|p, _keep, _force| sysupgrade_tester(p),
++        &|_, _| Err("force guard not configured in this test".to_string()),
++        allow_live_flash,
++    )
++}
++
++#[cfg(test)]
++pub(super) fn ota_flash_impl_with_force_tester(
++    req: &HttpRequest,
++    board: &BoardCapabilities,
++    request_id: &str,
++    work_dir: &Path,
++    sysupgrade_tester: &dyn Fn(&Path, bool, bool) -> (bool, String),
++    force_guard: &dyn Fn(&Path, &BoardCapabilities) -> Result<(), String>,
++    allow_live_flash: bool,
++) -> HttpResponse {
++    ota_flash_impl_with_mode_dyn(
++        req,
++        board,
++        request_id,
++        work_dir,
++        sysupgrade_tester,
++        force_guard,
+         allow_live_flash,
+     )
+ }
+@@ -833,6 +1142,7 @@ pub fn handle_system_ota_flash(
+         request_id,
+         Path::new("/tmp"),
+         &run_live_sysupgrade_test_with_mode,
++        &force_local_image_guard,
+         allow_live_flash,
+     )
+ }
+diff --git a/package/zte/zte-rs/crates/ferro-apid/src/domains_ops/system/tests.rs b/package/zte/zte-rs/crates/ferro-apid/src/domains_ops/system/tests.rs
+index 329bc372..c09b0bb5 100644
+--- a/package/zte/zte-rs/crates/ferro-apid/src/domains_ops/system/tests.rs
++++ b/package/zte/zte-rs/crates/ferro-apid/src/domains_ops/system/tests.rs
+@@ -16,9 +16,10 @@ use super::backup::{
+ };
+ use super::general::{power_action_shell_cmd, redact_log_line};
+ use super::ota::{
+-    ota_flash_impl, ota_tx_lock_path, ota_upload_clear_impl, ota_upload_impl,
+-    reap_sysupgrade_and_hold_lock, required_ota_headroom_bytes, OTA_UPLOAD_FINAL_NAME,
+-    OTA_UPLOAD_MAX_TOTAL_BYTES, OTA_UPLOAD_META_NAME, OTA_UPLOAD_PART_NAME, OTA_ZTE_SUBDIR,
++    force_image_guard, ota_flash_impl, ota_flash_impl_with_force_tester, ota_tx_lock_path,
++    ota_upload_clear_impl, ota_upload_impl, reap_sysupgrade_and_hold_lock,
++    required_ota_headroom_bytes, OTA_UPLOAD_FINAL_NAME, OTA_UPLOAD_MAX_TOTAL_BYTES,
++    OTA_UPLOAD_META_NAME, OTA_UPLOAD_PART_NAME, OTA_ZTE_SUBDIR,
+ };
+ use super::services::optional_plugin_prereq_service;
+ use super::super::shared::{make_post, resp_body, tmp_dir};
+@@ -548,6 +549,135 @@ fn manual_ota_upload_validates_chunks_itb_space_sha256_compat_and_clear() {
+     let _ = fs::remove_dir_all(&dir);
+ }
+ 
++fn make_sysupgrade_tar(board_dir: &str, control: &[u8], kernel: &[u8], root: &[u8]) -> Vec<u8> {
++    let mut tw = TarWriter::new(Vec::new());
++    tw.append_dir(&format!("sysupgrade-{board_dir}"), 0o755, 0)
++        .unwrap();
++    tw.append_bytes(&format!("sysupgrade-{board_dir}/CONTROL"), 0o644, 0, control)
++        .unwrap();
++    tw.append_bytes(&format!("sysupgrade-{board_dir}/kernel"), 0o644, 0, kernel)
++        .unwrap();
++    tw.append_bytes(&format!("sysupgrade-{board_dir}/root"), 0o644, 0, root)
++        .unwrap();
++    tw.finish().unwrap()
++}
++
++#[test]
++fn local_ota_force_flash_requires_explicit_flag_strict_guard_and_force_test() {
++    let dir = tmp_dir("ota_force");
++    let board = BoardCapabilities::f7005mv3();
++    let mut kernel = vec![0u8; 4096];
++    kernel[..4].copy_from_slice(&[0xd0, 0x0d, 0xfe, 0xed]);
++    let mut root = vec![0u8; 4096];
++    root[..4].copy_from_slice(b"hsqs");
++    let good = make_sysupgrade_tar("zte_f7005mv3", b"control", &kernel, &root);
++    let sha = bytes_to_hex(&sha256(&good));
++    let final_path = dir.join(OTA_UPLOAD_FINAL_NAME);
++    let flash_req = |force: bool| {
++        make_post(
++            "/api/system/ota/flash",
++            &format!(r#"{{"expected_sha256":"{sha}","keep_config":false,"force":{force}}}"#),
++        )
++    };
++    let guard = |p: &Path, b: &BoardCapabilities| {
++        force_image_guard(p, &b.compatible, 16 * 1024 * 1024, 233 * 1024 * 1024)
++    };
++    let fail_tester = |_p: &Path, _keep: bool, force: bool| -> (bool, String) {
++        if force {
++            (true, "forced test passed".into())
++        } else {
++            (false, "compat mismatch".into())
++        }
++    };
++
++    // Normal precheck failure without force -> COMPAT_CHECK_FAILED.
++    fs::write(&final_path, &good).unwrap();
++    let r = ota_flash_impl_with_force_tester(
++        &flash_req(false),
++        &board,
++        "force-no",
++        &dir,
++        &fail_tester,
++        &guard,
++        false,
++    );
++    assert_eq!(r.status, 409);
++    assert!(resp_body(&r).contains("COMPAT_CHECK_FAILED"), "{}", resp_body(&r));
++
++    // Explicit force=true + guard pass + --test --force pass -> accepted.
++    let r = ota_flash_impl_with_force_tester(
++        &flash_req(true),
++        &board,
++        "force-ok",
++        &dir,
++        &fail_tester,
++        &guard,
++        false,
++    );
++    assert_eq!(r.status, 200, "{}", resp_body(&r));
++    let b = resp_body(&r);
++    assert!(b.contains(r#""force":true"#), "{b}");
++    assert!(b.contains(r#""flashing":true"#), "{b}");
++
++    // Wrong-board tar is rejected by the strict guard even with force=true.
++    let wrong = make_sysupgrade_tar("zte_g100s_17n3", b"control", &kernel, &root);
++    let wrong_sha = bytes_to_hex(&sha256(&wrong));
++    fs::write(&final_path, &wrong).unwrap();
++    let called = std::cell::Cell::new(false);
++    let must_not_run = |_p: &Path, _keep: bool, _force: bool| -> (bool, String) {
++        called.set(true);
++        (true, "should not run".into())
++    };
++    let req = make_post(
++        "/api/system/ota/flash",
++        &format!(
++            r#"{{"expected_sha256":"{wrong_sha}","keep_config":true,"force":true}}"#
++        ),
++    );
++    let r = ota_flash_impl_with_force_tester(
++        &req,
++        &board,
++        "force-board",
++        &dir,
++        &must_not_run,
++        &guard,
++        false,
++    );
++    assert_eq!(r.status, 409);
++    assert!(resp_body(&r).contains("FORCE_GUARD_FAILED"), "{}", resp_body(&r));
++    assert!(!called.get());
++
++    // Guard pass but --test --force still failing -> FORCE_CHECK_FAILED.
++    fs::write(&final_path, &good).unwrap();
++    let force_fail = |_p: &Path, _keep: bool, _force: bool| -> (bool, String) {
++        (false, "broken".into())
++    };
++    let r = ota_flash_impl_with_force_tester(
++        &flash_req(true),
++        &board,
++        "force-fail",
++        &dir,
++        &force_fail,
++        &guard,
++        false,
++    );
++    assert_eq!(r.status, 409);
++    assert!(resp_body(&r).contains("FORCE_CHECK_FAILED"), "{}", resp_body(&r));
++
++    // Direct guard unit checks: board mismatch, partition limit, bad root magic.
++    let path = dir.join("guard.bin");
++    fs::write(&path, &good).unwrap();
++    assert!(force_image_guard(&path, "zte,f7005mv3", 16 * 1024 * 1024, 233 * 1024 * 1024).is_ok());
++    assert!(force_image_guard(&path, "zte,g100s-17n3", 16 * 1024 * 1024, 233 * 1024 * 1024).is_err());
++    assert!(force_image_guard(&path, "zte,f7005mv3", 4095, 233 * 1024 * 1024).is_err());
++    assert!(force_image_guard(&path, "zte,f7005mv3", 16 * 1024 * 1024, 4095).is_err());
++    let bad_root = make_sysupgrade_tar("zte_f7005mv3", b"control", &kernel, &vec![0u8; 4096]);
++    fs::write(&path, &bad_root).unwrap();
++    assert!(force_image_guard(&path, "zte,f7005mv3", 16 * 1024 * 1024, 233 * 1024 * 1024).is_err());
++
++    let _ = fs::remove_dir_all(&dir);
++}
++
+ #[test]
+ fn factory_reset_and_backup_archive_restore_validate_safety_and_traversal() {
+     let dir = tmp_dir("backup_reset");
+diff --git a/package/zte/zte-rs/crates/zte-ota/src/board.rs b/package/zte/zte-rs/crates/zte-ota/src/board.rs
+index 4ea57a06..512bd548 100644
+--- a/package/zte/zte-rs/crates/zte-ota/src/board.rs
++++ b/package/zte/zte-rs/crates/zte-ota/src/board.rs
+@@ -330,10 +330,24 @@ pub struct DeviceInfo {
+     pub flash_topology: FlashTopology,
+     pub layout_description: String,
+     pub current_version: String,
++    pub current_build_id: String,
+     pub mem_total_bytes: u64,
+     pub mem_available_bytes: u64,
+ }
+ 
++/// Read the installed build id (`/rom/etc/zwrt_build`, falling back to `/etc/zwrt_build`).
++/// Same-version rebuilds share the SemVer version and flash sequence but differ here.
++fn detect_current_build_id(sysroot: Option<&Path>) -> String {
++    for path in ["/rom/etc/zwrt_build", "/etc/zwrt_build"] {
++        if let Ok(content) = fs::read_to_string(resolve_sysroot(sysroot, path)) {
++            if let Some(first) = content.lines().map(str::trim).find(|l| !l.is_empty()) {
++                return first.to_string();
++            }
++        }
++    }
++    String::new()
++}
++
+ /// Resolve an absolute Linux path against an optional test `sysroot`.
+ pub fn resolve_sysroot(sysroot: Option<&Path>, abs_path: &str) -> PathBuf {
+     match sysroot {
+@@ -1598,6 +1612,7 @@ pub fn detect_device(sysroot: Option<&Path>) -> DeviceInfo {
+     };
+ 
+     let current_version = detect_current_version(sysroot);
++    let current_build_id = detect_current_build_id(sysroot);
+ 
+     DeviceInfo {
+         board,
+@@ -1607,6 +1622,7 @@ pub fn detect_device(sysroot: Option<&Path>) -> DeviceInfo {
+         flash_topology,
+         layout_description,
+         current_version,
++        current_build_id,
+         mem_total_bytes,
+         mem_available_bytes,
+     }
+diff --git a/package/zte/zte-rs/crates/zte-ota/src/engine.rs b/package/zte/zte-rs/crates/zte-ota/src/engine.rs
+index 28b54002..f5c5bbed 100644
+--- a/package/zte/zte-rs/crates/zte-ota/src/engine.rs
++++ b/package/zte/zte-rs/crates/zte-ota/src/engine.rs
+@@ -323,6 +323,7 @@ fn write_device_json(jw: &mut JsonWriter, dev: &DeviceInfo) {
+     );
+     jw.kv_str("layout", &dev.layout_description);
+     jw.kv_str("current_version", &dev.current_version);
++    jw.kv_str("current_build_id", &dev.current_build_id);
+     jw.kv_u64("mem_total_bytes", dev.mem_total_bytes);
+     jw.kv_u64("mem_available_bytes", dev.mem_available_bytes);
+     jw.end_obj();
+@@ -360,7 +361,12 @@ pub fn status(sysroot: Option<&Path>, ops: &dyn OtaOps) -> Result<String, String
+     // Top-level convenience fields for fast UI polling.
+     jw.kv_str("phase", state.phase.as_str());
+     jw.kv_str("current_version", &device.current_version);
++    jw.kv_str("current_build_id", &device.current_build_id);
+     jw.kv_opt_str("latest_version", latest_version);
++    jw.kv_opt_str(
++        "latest_build_id",
++        check.as_ref().and_then(|c| c.latest_build_id.as_deref()),
++    );
+     jw.kv_bool("update_available", update_available);
+     jw.kv_bool("ready_to_flash", state.ready_to_flash);
+     jw.end_obj();
+@@ -382,6 +388,7 @@ fn is_cache_fresh(
+         || cache.board != device.board
+         || cache.compat_version != device.compat_version
+         || cache.current_version != device.current_version
++        || cache.current_build_id.as_deref().unwrap_or("") != device.current_build_id
+     {
+         return false;
+     }
+@@ -396,7 +403,9 @@ fn format_check_response(device: &DeviceInfo, cache: &CheckCache, cached: bool)
+     jw.kv_bool("cached", cached);
+     jw.kv_bool("update_available", cache.update_available);
+     jw.kv_str("current_version", &device.current_version);
++    jw.kv_str("current_build_id", &device.current_build_id);
+     jw.kv_opt_str("latest_version", cache.latest_version.as_deref());
++    jw.kv_opt_str("latest_build_id", cache.latest_build_id.as_deref());
+     jw.key("device");
+     write_device_json(&mut jw, device);
+     jw.key("check");
+@@ -417,7 +426,9 @@ fn format_check_skipped_response(
+     jw.kv_str("skipped", reason);
+     jw.kv_bool("update_available", cache.update_available);
+     jw.kv_str("current_version", &device.current_version);
++    jw.kv_str("current_build_id", &device.current_build_id);
+     jw.kv_opt_str("latest_version", cache.latest_version.as_deref());
++    jw.kv_opt_str("latest_build_id", cache.latest_build_id.as_deref());
+     jw.key("device");
+     write_device_json(&mut jw, device);
+     jw.key("check");
+@@ -468,11 +479,17 @@ pub fn check(sysroot: Option<&Path>, ops: &dyn OtaOps, req: CheckRequest) -> Res
+             board: device.board.clone(),
+             compat_version: device.compat_version.clone(),
+             current_version: device.current_version.clone(),
++            current_build_id: if device.current_build_id.is_empty() {
++                None
++            } else {
++                Some(device.current_build_id.clone())
++            },
+             ..CheckCache::default()
+         });
+         if cache.channel != eff_channel
+             || cache.board != device.board
+             || cache.current_version != device.current_version
++            || cache.current_build_id.as_deref().unwrap_or("") != device.current_build_id
+         {
+             cache.update_available = false;
+         }
+@@ -555,9 +572,11 @@ pub fn check(sysroot: Option<&Path>, ops: &dyn OtaOps, req: CheckRequest) -> Res
+         }
+     }
+ 
+-    let _guard = transaction::writable(sysroot)?;
+-
+     if req.background {
++        // The background path only persists the debounce timestamp and spawns the
++        // worker; it must not hold the transaction lock while the worker later does
++        // network I/O (run_check_sync acquires it only around local state writes).
++        let _guard = transaction::writable(sysroot)?;
+         if req.hotplug {
+             write_debounce_ts(sysroot, now);
+         }
+@@ -589,21 +608,25 @@ pub fn check(sysroot: Option<&Path>, ops: &dyn OtaOps, req: CheckRequest) -> Res
+     }
+ 
+     if req.hotplug && !req.is_worker {
++        let _guard = transaction::writable(sysroot)?;
+         write_debounce_ts(sysroot, now);
+     }
+ 
+-    let cache = run_check_sync(sysroot, ops, &config, &device, &eff_channel)?;
++    let cache = run_check_sync(sysroot, ops, &config, &device, &eff_channel, false)?;
+     drop(check_lock);
+     Ok(format_check_response(&device, &cache, false))
+ }
+ 
+ /// Synchronous manifest fetch, board/compat match, semver comparison, and RAM guard evaluation.
++/// When `lock_held` is false the exclusive transaction lock is only taken around local state
++/// writes, never across manifest network I/O.
+ fn run_check_sync(
+     sysroot: Option<&Path>,
+     ops: &dyn OtaOps,
+     config: &OtaConfig,
+     device: &DeviceInfo,
+     channel: &str,
++    lock_held: bool,
+ ) -> Result<CheckCache, String> {
+     config.validate(ops.allow_http())?;
+     let candidates = config.manifest_candidates(None);
+@@ -614,28 +637,54 @@ fn run_check_sync(
+     let now = ops.now_sec();
+     let mut fetched: Option<(String, String, OtaManifest)> = None;
+     let mut errors: Vec<String> = Vec::new();
++    let mut tx_guard: Option<std::fs::File> = None;
+     for cand in &candidates {
+         if let Err(e) = validate_url(&cand.url, ops.allow_http()) {
+             errors.push(format!("{}: {e}", cand.source));
+             continue;
+         }
+-        match transaction::fetch(sysroot, ops, &cand.url) {
+-            Ok(body) => {
+-                if let Some(release) = body.channel(channel) {
+-                    if let Err(reason) = transaction::check_release(sysroot, release, now) {
+-                        errors.push(format!("{}: {reason}", cand.source));
+-                        continue;
+-                    }
+-                }
+-                fetched = Some((cand.source.clone(), cand.url.clone(), body));
+-                break;
++        // Network I/O happens WITHOUT the exclusive transaction lock: a slow or
++        // unreachable mirror (e.g. offline device retrying 5 candidates) must never
++        // block Web local upload / flash with 409 FLASH_IN_PROGRESS.
++        let (body, signature) = match transaction::fetch_raw(ops, &cand.url) {
++            Ok(raw) => raw,
++            Err(e) => {
++                errors.push(e);
++                continue;
+             }
++        };
++        let guard = if lock_held {
++            None
++        } else {
++            Some(transaction::writable(sysroot)?)
++        };
++        let manifest = match transaction::store(sysroot, ops, &body, &signature) {
++            Ok(m) => m,
+             Err(e) => {
+                 errors.push(e);
++                continue;
++            }
++        };
++        if let Some(release) = manifest.channel(channel) {
++            if let Err(reason) = transaction::check_release(sysroot, release, now) {
++                errors.push(format!("{}: {reason}", cand.source));
++                continue;
+             }
+         }
++        tx_guard = guard;
++        fetched = Some((cand.source.clone(), cand.url.clone(), manifest));
++        break;
+     }
+ 
++    let _guard = if lock_held {
++        None
++    } else {
++        Some(match tx_guard {
++            Some(g) => g,
++            None => transaction::writable(sysroot)?,
++        })
++    };
++
+     let Some((source, manifest_url, manifest)) = fetched else {
+         let err_msg = format!(
+             "未能取得可信的更新信息：{}",
+@@ -659,6 +708,11 @@ fn run_check_sync(
+                 board: device.board.clone(),
+                 compat_version: device.compat_version.clone(),
+                 current_version: device.current_version.clone(),
++                current_build_id: if device.current_build_id.is_empty() {
++                    None
++                } else {
++                    Some(device.current_build_id.clone())
++                },
+                 error: Some(err_msg.clone()),
+                 error_count: 1,
+                 next_retry_at: now.saturating_add(backoff),
+@@ -678,6 +732,11 @@ fn run_check_sync(
+         board: device.board.clone(),
+         compat_version: device.compat_version.clone(),
+         current_version: device.current_version.clone(),
++        current_build_id: if device.current_build_id.is_empty() {
++            None
++        } else {
++            Some(device.current_build_id.clone())
++        },
+         ram_available_bytes: device.mem_available_bytes,
+         ..CheckCache::default()
+     };
+@@ -689,6 +748,7 @@ fn run_check_sync(
+             .map_err(|e| format!("failed to persist check cache: {e}"))?;
+         return Ok(cache);
+     };
++    cache.latest_build_id = Some(release.build_id.clone());
+ 
+     if let Err(reason) = transaction::check_release(sysroot, release, now) {
+         cache.error = Some(reason.clone());
+@@ -771,7 +831,12 @@ fn run_check_sync(
+             "Current firmware ({cur_ver}) is older than the minimum required version ({min_ver}) for direct OTA upgrade."
+         ));
+     } else {
+-        cache.update_available = latest_ver > cur_ver;
++        // v6.3.1 rebuilds keep the same SemVer + flash sequence but change build_id;
++        // treat a signed same-version release with a different build_id as an update.
++        let same_version_rebuild = latest_ver == cur_ver
++            && !device.current_build_id.is_empty()
++            && release.build_id != device.current_build_id;
++        cache.update_available = latest_ver > cur_ver || same_version_rebuild;
+     }
+ 
+     cache
+@@ -861,7 +926,7 @@ pub fn download(
+                 }
+                 return Ok(format_bg_download_response(pid, &st));
+             }
+-            match run_check_sync(sysroot, ops, &config, &device, &config.channel) {
++            match run_check_sync(sysroot, ops, &config, &device, &config.channel, true) {
+                 Ok(c) => c,
+                 Err(e) => {
+                     if req.is_worker {
+@@ -873,11 +938,16 @@ pub fn download(
+         }
+     };
+ 
+-    // Never download an older/equal release, including when check.json was edited.
++    // Never download an older release or the exact same build, including when check.json
++    // was edited. A same-version rebuild (different build_id) is a valid OTA target.
+     if cache.error.is_none() {
+         let signed = transaction::release(sysroot, ops, &cache)?;
+         let current = SemVer::parse(&device.current_version)?;
+-        if current < SemVer::parse(&signed.min_version)? || current >= SemVer::parse(&signed.version)? {
++        if current < SemVer::parse(&signed.min_version)?
++            || current > SemVer::parse(&signed.version)?
++            || (current == SemVer::parse(&signed.version)?
++                && !transaction::is_same_version_rebuild(sysroot, &signed))
++        {
+             let msg = "此版本不能用于在线升级";
+             if req.is_worker {
+                 record_worker_preflight_error(sysroot, ops.now_sec(), msg);
+@@ -1649,6 +1719,8 @@ mod tests {
+         flash_calls: RefCell<Vec<(PathBuf, bool)>>,
+         bg_calls: RefCell<Vec<Vec<String>>>,
+         fetch_calls: RefCell<Vec<String>>,
++        lock_probe_root: RefCell<Option<PathBuf>>,
++        lock_probe_ok: RefCell<Option<bool>>,
+     }
+ 
+     impl MockOtaOps {
+@@ -1661,6 +1733,8 @@ mod tests {
+                 flash_calls: RefCell::new(Vec::new()),
+                 bg_calls: RefCell::new(Vec::new()),
+                 fetch_calls: RefCell::new(Vec::new()),
++                lock_probe_root: RefCell::new(None),
++                lock_probe_ok: RefCell::new(None),
+             }
+         }
+     }
+@@ -1672,6 +1746,12 @@ mod tests {
+ 
+         fn fetch_text(&self, url: &str) -> Result<String, String> {
+             self.fetch_calls.borrow_mut().push(url.to_string());
++            if let Some(root) = self.lock_probe_root.borrow().as_ref() {
++                if self.lock_probe_ok.borrow().is_none() {
++                    let ok = transaction::lock(Some(root)).is_ok();
++                    *self.lock_probe_ok.borrow_mut() = Some(ok);
++                }
++            }
+             if url.ends_with(".sig") { return Ok("test-signature".into()); }
+             match self.manifests.borrow().get(url) {
+                 Some(Ok(s)) => Ok(s.clone()),
+@@ -3046,4 +3126,77 @@ mod tests {
+         }
+     }
+ 
++    #[test]
++    fn check_never_holds_transaction_lock_during_network_fetch() {
++        let fx = TestFixture::new("lockfree", "zte,g100s-17n3", MTD_G100S_464M, 260_000, "2.0.0");
++        let root = Some(fx.root.as_path());
++        let ops = MockOtaOps::new(1_734_200_000);
++        let fw = vec![7u8; 512];
++        let fw_sha = sha256_hex(&fw);
++        ops.manifests.borrow_mut().insert(
++            crate::config::DEFAULT_MANIFEST_URL.to_string(),
++            Ok(sample_manifest(
++                "2.0.1",
++                "zte,g100s-17n3",
++                "2.0",
++                fw.len() as u64,
++                &fw_sha,
++                "https://example.org/fw.bin",
++            )),
++        );
++        *ops.lock_probe_root.borrow_mut() = Some(fx.root.clone());
++        let chk = parse_json(&check(root, &ops, CheckRequest::default()).unwrap()).unwrap();
++        assert_eq!(chk.get_bool("update_available"), Some(true));
++        assert_eq!(
++            *ops.lock_probe_ok.borrow(),
++            Some(true),
++            "manifest network fetch must not hold /tmp/zte-ota/transaction.lock"
++        );
++    }
++
++    #[test]
++    fn same_version_rebuild_is_an_update_but_identical_build_is_not() {
++        let fw = vec![0x42u8; 2048];
++        let fw_sha = sha256_hex(&fw);
++        let url = "https://example.org/fw.bin";
++        let manifest = sample_manifest("2.0.0", "zte,g100s-17n3", "2.0", fw.len() as u64, &fw_sha, url);
++        let old_build = "oldbuild0000000000000000000000000000000";
++        let new_build = "123456789abcdef0123456789abcdef012345678";
++
++        // Same version + same sequence 202, different build id -> offered and installable.
++        let fx = TestFixture::new("rebuild", "zte,g100s-17n3", MTD_G100S_464M, 260_000, "2.0.0");
++        let root = Some(fx.root.as_path());
++        fs::write(fx.root.join("rom/etc/zwrt_sequence"), "202").unwrap();
++        for p in ["rom/etc/zwrt_build", "etc/zwrt_build"] {
++            fs::write(fx.root.join(p), old_build).unwrap();
++        }
++        let ops = MockOtaOps::new(1_734_200_000);
++        ops.manifests.borrow_mut().insert(crate::config::DEFAULT_MANIFEST_URL.into(), Ok(manifest.clone()));
++        ops.downloads.borrow_mut().insert(url.into(), Ok(fw.clone()));
++        let chk = parse_json(&check(root, &ops, CheckRequest::default()).unwrap()).unwrap();
++        assert_eq!(chk.get_bool("update_available"), Some(true));
++        assert_eq!(chk.get_str("latest_version"), Some("2.0.0"));
++        assert_eq!(chk.get_str("current_build_id"), Some(old_build));
++        assert_eq!(chk.get_str("latest_build_id"), Some(new_build));
++        let dl = parse_json(&download(root, &ops, DownloadRequest::default()).unwrap()).unwrap();
++        assert_eq!(dl.get_bool("ready_to_flash"), Some(true));
++        let ap = parse_json(&apply(root, &ops, ApplyRequest { keep_config: true }).unwrap()).unwrap();
++        assert_eq!(ap.get_bool("ok"), Some(true));
++        assert_eq!(ops.flash_calls.borrow().len(), 1);
++
++        // Same build id -> not an update and download refuses to reinstall it.
++        let fx2 = TestFixture::new("samebuild", "zte,g100s-17n3", MTD_G100S_464M, 260_000, "2.0.0");
++        let root2 = Some(fx2.root.as_path());
++        fs::write(fx2.root.join("rom/etc/zwrt_sequence"), "202").unwrap();
++        for p in ["rom/etc/zwrt_build", "etc/zwrt_build"] {
++            fs::write(fx2.root.join(p), new_build).unwrap();
++        }
++        let ops2 = MockOtaOps::new(1_734_200_000);
++        ops2.manifests.borrow_mut().insert(crate::config::DEFAULT_MANIFEST_URL.into(), Ok(manifest));
++        ops2.downloads.borrow_mut().insert(url.into(), Ok(fw));
++        let chk2 = parse_json(&check(root2, &ops2, CheckRequest::default()).unwrap()).unwrap();
++        assert_eq!(chk2.get_bool("update_available"), Some(false));
++        assert!(download(root2, &ops2, DownloadRequest::default()).is_err());
++    }
++
+ }
+diff --git a/package/zte/zte-rs/crates/zte-ota/src/state.rs b/package/zte/zte-rs/crates/zte-ota/src/state.rs
+index c09bb516..f96da691 100644
+--- a/package/zte/zte-rs/crates/zte-ota/src/state.rs
++++ b/package/zte/zte-rs/crates/zte-ota/src/state.rs
+@@ -165,8 +165,10 @@ pub struct CheckCache {
+     pub board: String,
+     pub compat_version: Option<String>,
+     pub current_version: String,
++    pub current_build_id: Option<String>,
+     pub update_available: bool,
+     pub latest_version: Option<String>,
++    pub latest_build_id: Option<String>,
+     pub published_at: Option<String>,
+     pub notes: Option<String>,
+     pub min_version: Option<String>,
+@@ -198,8 +200,10 @@ impl CheckCache {
+         jw.kv_str("board", &self.board);
+         jw.kv_opt_str("compat_version", self.compat_version.as_deref());
+         jw.kv_str("current_version", &self.current_version);
++        jw.kv_opt_str("current_build_id", self.current_build_id.as_deref());
+         jw.kv_bool("update_available", self.update_available);
+         jw.kv_opt_str("latest_version", self.latest_version.as_deref());
++        jw.kv_opt_str("latest_build_id", self.latest_build_id.as_deref());
+         jw.kv_opt_str("published_at", self.published_at.as_deref());
+         jw.kv_opt_str("notes", self.notes.as_deref());
+         jw.kv_opt_str("min_version", self.min_version.as_deref());
+@@ -252,11 +256,13 @@ impl CheckCache {
+             board: opt_str(obj.get("board")).unwrap_or_default(),
+             compat_version: opt_str(obj.get("compat_version")),
+             current_version: opt_str(obj.get("current_version")).unwrap_or_default(),
++            current_build_id: opt_str(obj.get("current_build_id")),
+             update_available: obj
+                 .get("update_available")
+                 .and_then(JsonValue::as_bool)
+                 .unwrap_or(false),
+             latest_version: opt_str(obj.get("latest_version")),
++            latest_build_id: opt_str(obj.get("latest_build_id")),
+             published_at: opt_str(obj.get("published_at")),
+             notes: opt_str(obj.get("notes")),
+             min_version: opt_str(obj.get("min_version")),
+@@ -566,8 +572,10 @@ mod tests {
+             board: "zte,g100s-17n3".to_string(),
+             compat_version: Some("2.0".to_string()),
+             current_version: "2.0.0".to_string(),
++            current_build_id: Some("b".repeat(40)),
+             update_available: true,
+             latest_version: Some("2.0.1".to_string()),
++            latest_build_id: Some("c".repeat(40)),
+             published_at: Some("2026-12-15T12:00:00Z".to_string()),
+             notes: Some("Bug fixes".to_string()),
+             min_version: Some("1.0.0".to_string()),
+diff --git a/package/zte/zte-rs/crates/zte-ota/src/transaction.rs b/package/zte/zte-rs/crates/zte-ota/src/transaction.rs
+index e77bf5d8..f47c5385 100644
+--- a/package/zte/zte-rs/crates/zte-ota/src/transaction.rs
++++ b/package/zte/zte-rs/crates/zte-ota/src/transaction.rs
+@@ -695,9 +695,25 @@ pub fn usign(body: &Path, signature: &Path) -> Result<(), String> {
+     Ok(())
+ }
+ 
+-pub fn fetch(root: Option<&Path>, ops: &dyn OtaOps, url: &str) -> Result<OtaManifest, String> {
++/// Fetch manifest + detached signature over the network WITHOUT touching state files.
++/// Callers must hold the exclusive transaction lock only while persisting (`store`), never
++/// across this network I/O, so a slow/offline check cannot block local firmware uploads.
++pub fn fetch_raw(ops: &dyn OtaOps, url: &str) -> Result<(String, String), String> {
+     let body = ops.fetch_text(url)?;
+     let signature = ops.fetch_text(&format!("{url}.sig"))?;
++    if body.len() as u64 > MAX_MANIFEST_BYTES || signature.len() as u64 > MAX_SIGNATURE_BYTES {
++        return Err("更新信息过大".into());
++    }
++    Ok((body, signature))
++}
++
++/// Persist previously fetched manifest bytes and verify the detached signature.
++pub fn store(
++    root: Option<&Path>,
++    ops: &dyn OtaOps,
++    body: &str,
++    signature: &str,
++) -> Result<OtaManifest, String> {
+     if body.len() as u64 > MAX_MANIFEST_BYTES || signature.len() as u64 > MAX_SIGNATURE_BYTES {
+         return Err("更新信息过大".into());
+     }
+@@ -707,6 +723,11 @@ pub fn fetch(root: Option<&Path>, ops: &dyn OtaOps, url: &str) -> Result<OtaMani
+     authenticated(root, ops)
+ }
+ 
++pub fn fetch(root: Option<&Path>, ops: &dyn OtaOps, url: &str) -> Result<OtaManifest, String> {
++    let (body, signature) = fetch_raw(ops, url)?;
++    store(root, ops, &body, &signature)
++}
++
+ fn authenticated(root: Option<&Path>, ops: &dyn OtaOps) -> Result<OtaManifest, String> {
+     let body = read(root, MANIFEST, MAX_MANIFEST_BYTES)?;
+     let _ = read(root, SIGNATURE, MAX_SIGNATURE_BYTES)?;
+@@ -733,8 +754,7 @@ pub fn check_release(
+     if installed == 0
+         || version != line(root, "/etc/zwrt_version")?
+         || release.release_sequence < installed
+-        || (release.release_sequence == installed
+-            && (parsed_release != parsed_version || release.build_id != line(root, "/rom/etc/zwrt_build")?))
++        || (release.release_sequence == installed && parsed_release != parsed_version)
+     {
+         return Err("更新版本过旧或与当前安装记录冲突".into());
+     }
+@@ -760,6 +780,8 @@ pub fn release(
+     if cache.channel != config.channel
+         || cache.board != device.board
+         || cache.current_version != device.current_version
++        || cache.current_build_id.as_deref().unwrap_or("") != device.current_build_id
++        || cache.latest_build_id.as_deref() != Some(entry.build_id.as_str())
+         || cache.checked_at > ops.now_sec()
+         || !config
+             .manifest_candidates(None)
+@@ -778,6 +800,22 @@ pub fn release(
+     Ok(entry.clone())
+ }
+ 
++/// True when the signed release keeps the installed SemVer version but carries a different
++/// build id (same-version rebuild of an existing FerroOS release, e.g. v6.3.1 seq 631).
++pub fn is_same_version_rebuild(root: Option<&Path>, release: &ChannelRelease) -> bool {
++    let device = detect_device(root);
++    if device.current_build_id.is_empty() || release.build_id == device.current_build_id {
++        return false;
++    }
++    match (
++        SemVer::parse(&device.current_version),
++        SemVer::parse(&release.version),
++    ) {
++        (Ok(cur), Ok(rel)) => cur == rel,
++        _ => false,
++    }
++}
++
+ pub fn target(
+     root: Option<&Path>,
+     ops: &dyn OtaOps,
+@@ -786,8 +824,11 @@ pub fn target(
+     let cache = CheckCache::load(root).ok_or("请重新检查更新")?;
+     let release = release(root, ops, &cache)?;
+     let current = SemVer::parse(&cache.current_version)?;
++    let release_ver = SemVer::parse(&release.version)?;
++    let same_version_rebuild = is_same_version_rebuild(root, &release);
+     if current < SemVer::parse(&release.min_version)?
+-        || current >= SemVer::parse(&release.version)?
++        || current > release_ver
++        || (current == release_ver && !same_version_rebuild)
+         || state.version != cache.latest_version
+         || state.bytes_total != cache.size
+         || state.expected_sha256 != cache.sha256
+-- 
+2.50.1 (Apple Git-155)
+

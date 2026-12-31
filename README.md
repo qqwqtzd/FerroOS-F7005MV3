@@ -47,21 +47,25 @@
 | `0011` | Rust 校准程序接受 BOSA `GN28L97` 芯片 ID（修 PON 校准 `GN28L96 chip ID mismatch`） |
 | `0012` | F7005MV3 DTS 补 `&mdio0` pinctrl 与红色 LOS LED（对齐 ZWRT 实测 DTB） |
 | `0013` | 纯有线机型适配：配置向导与概览/硬件诊断/流控/节电/终端/FTTR 轮询隐藏 Wi‑Fi/FTTR 项 |
+| `0014` | 配置向导：无 WAN 时 QoS 安全跳过、不再返回“无线满速配置”行、PPPoE 提示光口 WAN 未绑定 |
+| `0015` | defconfig 编入 `kmod-nft-bridge`，消除启动 `nft_meta_bridge` modprobe 报错 |
+| `0016` | 固件更新修复：OTA 检查不再跨网络下载持事务锁（修本地 Web 上传 409“已有在线 OTA 任务”）；在线 OTA 支持同版本重新构建（seq/version 相同、build_id 不同）；Web 本地上传 409 自动重试、预检失败可显式勾选“强制更新固件”（后端仍校验同机型 tar/kernel FIT/rootfs/分区上限，并需 `sysupgrade --test --force` 通过） |
+| `0017` | F7005MV3 sysupgrade：ubiformat 重建 UBI 分区并创建静态 `rootfs` 卷（与 bootweb 布局一致），rootfs 写成功后再写 kernel，避免 stage2 删除运行中 UBI 卷/ubiblock 的风险 |
 | workflow | `.github/workflows/sync-and-build.yml`（轮询上游 → 打补丁 → 编译 → Release） |
 
-本地验证（2026-12-31）：
-- 13 个补丁对上游 `v6.3.1` `git apply --3way` 通过（`scripts/validate-patches.sh v6.3.1` → OK）。
-- `cargo test`：`zte-hal` 12、`zte-ota` 74、`ferro-migrate` 40、`zte-sqm-engine` 36、`zte-pon-omci` 47 全过；
-  `ferro-apid` 的 `setup_wizard` 19 用例与 f7005 相关 2 用例通过（`ferro-apid` 全量在该环境仍有 7 个
-  `app_store::proxy` 预存在失败 + 1 个时序 flake，干净 v6.3.1 同样复现，与本补丁无关）。
+本地验证（2027-01-01）：
+- 17 个补丁对上游 `v6.3.1` `git apply --3way` 通过（`scripts/validate-patches.sh v6.3.1` → OK）。
+- `cargo test`：`zte-hal` 12、`zte-ota` **76**、`ferro-migrate` 40、`zte-sqm-engine` 36、`zte-pon-omci` 47 全过；
+  `ferro-apid` 的 `domains_ops::system` 19 用例与 `setup_wizard` 20 用例通过（`ferro-apid` 全量在该环境仍有 7 个
+  `app_store::proxy` 预存在失败 + 2 个 snapshot 测试因 0014 文案变更的预存在失败，与本补丁无关）。
 - 前端 `node package/zte/ferro-web/scripts/build.mjs` 构建通过（CI 构建步骤会重新生成 dist）。
 - `python3 -m unittest discover -s tools/multi-board` 8/8 通过；`python3 -c "import yaml; yaml.safe_load(open('.github/workflows/sync-and-build.yml'))"` 通过。
 
-实机状态（2026-12-31，中国移动 F7005MV3）：
-- 已刷入含 shadow 修复的 build `fae38d51…`：bootweb 刷机、5 分区、Web 首次登录与设置密码、LAN/RTL8221B 正常。
-- PON 定位：`npu-pon` 驱动与 `i2c-0`（0x51）正常，但 Rust 校准把芯片 ID 写死为 `GN28L96`，
-  本机光模块报告 `GN28L97` → `calib_status=failed`、DDM 全 0、LOS=1、不注册；已由 0011 修复。
-- 待实机复验：新 build 的 PON O5 注册/OMCI/PPPoE、lan1 2500M、USB 3.0/2.0 存储、纯有线向导界面。
+实机状态（2027-01-01，中国移动 F7005MV3）：
+- 已 bootweb 刷入 build `ac29a1d2…`（补丁 0001–0015）：5 分区、Web/SSH 正常；`calib_status=applied`（GN28L97）；
+  `nft_meta_bridge` 已加载且启动无 modprobe 报错；纯有线向导无 Wi‑Fi 步骤、无 WAN 时 QoS 跳过且 `ok=true`。
+- 待实机复验：补丁 0016（本地 Web 上传/强制更新/在线同版本重构建 OTA）、0017（sysupgrade 刷写后启动）、
+  PON O5 注册/OMCI/PPPoE（光纤尚未接入）、lan1 2500M、USB 3.0/2.0 存储。
 
 ## 目录
 

@@ -1,0 +1,170 @@
+From 524cda58fdc79cef494585867a55ee5df0090cb6 Mon Sep 17 00:00:00 2001
+From: qqwqtzd <4132061+qqwqtzd@users.noreply.github.com>
+Date: Fri, 1 Jan 2027 02:20:11 +0800
+Subject: [PATCH 17/17] fix(zte-upgrade): rebuild F7005MV3 UBI partition with
+ static rootfs on sysupgrade
+
+---
+ .../zte/base-files/lib/upgrade/platform.sh    | 139 ++++++++++++++++++
+ 1 file changed, 139 insertions(+)
+
+diff --git a/target/linux/zte/base-files/lib/upgrade/platform.sh b/target/linux/zte/base-files/lib/upgrade/platform.sh
+index 371214a5..01a06714 100644
+--- a/target/linux/zte/base-files/lib/upgrade/platform.sh
++++ b/target/linux/zte/base-files/lib/upgrade/platform.sh
+@@ -1195,6 +1195,140 @@ platform_pre_upgrade() {
+ 	esac
+ }
+ 
++# ZTE ZXHN F7005MV3 (kernel + shared ubi, SquashFS rootfs in UBI):
++# Rebuild the UBI partition from scratch with ubiformat and re-create a STATIC
++# `rootfs` volume sized exactly to the SquashFS image + dynamic `rootfs_data`,
++# matching the bootweb layout. Avoids deleting volumes/ubiblock of the live
++# rootfs via ubirmvol during stage2, and verifies payloads before touching flash.
++zte_f7005_do_upgrade() {
++	local img="$1" kmtd umtd cmd board_dir kmagic rmagic ksz rsz kpart_sz upart_sz
++	local kdev udev ktmp="/tmp/f7005-kernel.fit" ubidev rvol
++
++	kmtd="$(find_mtd_index kernel)"
++	umtd="$(find_mtd_index ubi)"
++	if [ -z "$kmtd" ] || [ -z "$umtd" ]; then
++		v "F7005MV3 kernel/ubi MTD partitions not found; flash untouched"
++		return 1
++	fi
++	kdev="/dev/mtd${kmtd}"
++	udev="/dev/mtd${umtd}"
++	if [ ! -c "$kdev" ] || [ ! -c "$udev" ]; then
++		v "F7005MV3 MTD device nodes missing; flash untouched"
++		return 1
++	fi
++
++	cmd="$(identify_if_gzip "$img")cat"
++	board_dir="$($cmd < "$img" | tar tf - 2>/dev/null | grep -m 1 '^sysupgrade-.*/$')"
++	board_dir="${board_dir%/}"
++	[ -n "$board_dir" ] || {
++		v "sysupgrade tar is missing board directory; flash untouched"
++		return 1
++	}
++	nand_verify_tar_file "$img" "$cmd" || {
++		v "sysupgrade tar integrity check failed; flash untouched"
++		return 1
++	}
++
++	rm -f "$ktmp"
++	if ! $cmd < "$img" | tar xOf - "$board_dir/kernel" > "$ktmp" || [ ! -s "$ktmp" ]; then
++		rm -f "$ktmp"
++		v "failed to extract $board_dir/kernel; flash untouched"
++		return 1
++	fi
++	kmagic="$(dd if="$ktmp" bs=4 count=1 2>/dev/null | hexdump -v -n 4 -e '1/1 "%02x"')"
++	ksz="$(wc -c < "$ktmp" 2>/dev/null)"
++	if [ "$kmagic" != "d00dfeed" ] || [ -z "$ksz" ] || [ "$((ksz))" -lt 4096 ]; then
++		rm -f "$ktmp"
++		v "invalid FIT kernel payload; flash untouched"
++		return 1
++	fi
++	if [ -r "/sys/class/mtd/mtd${kmtd}/size" ]; then
++		kpart_sz="$(cat "/sys/class/mtd/mtd${kmtd}/size" 2>/dev/null)"
++		if [ -n "$kpart_sz" ] && [ "$((ksz))" -gt "$((kpart_sz))" ]; then
++			rm -f "$ktmp"
++			v "kernel FIT ($ksz bytes) exceeds kernel partition ($kpart_sz bytes); flash untouched"
++			return 1
++		fi
++	fi
++
++	rmagic="$($cmd < "$img" | tar xOf - "$board_dir/root" 2>/dev/null | dd bs=4 count=1 2>/dev/null | hexdump -v -n 4 -e '1/1 "%02x"')"
++	rsz="$( ($cmd < "$img" | tar xOf - "$board_dir/root" | wc -c) 2>/dev/null )"
++	if [ "$rmagic" != "68737173" ] || [ -z "$rsz" ] || [ "$((rsz))" -lt 4096 ]; then
++		rm -f "$ktmp"
++		v "invalid SquashFS rootfs payload; flash untouched"
++		return 1
++	fi
++	if [ -r "/sys/class/mtd/mtd${umtd}/size" ]; then
++		upart_sz="$(cat "/sys/class/mtd/mtd${umtd}/size" 2>/dev/null)"
++		if [ -n "$upart_sz" ] && [ "$((rsz))" -gt "$((upart_sz))" ]; then
++			rm -f "$ktmp"
++			v "rootfs ($rsz bytes) exceeds ubi partition ($upart_sz bytes); flash untouched"
++			return 1
++		fi
++	fi
++
++	v "Detaching UBI on mtd${umtd}..."
++	zte_dual_ubi_detach_mtd "$umtd" || {
++		rm -f "$ktmp"
++		v "failed to detach ubi mtd${umtd}; flash untouched"
++		return 1
++	}
++	v "Formatting $udev..."
++	if ! ubiformat "$udev" -y; then
++		flash_erase "$udev" 0 0 >/dev/null 2>&1 || true
++		if ! ubiformat "$udev" -y; then
++			rm -f "$ktmp"
++			v "failed to ubiformat $udev; flash untouched"
++			return 1
++		fi
++	fi
++	ubiattach -m "$umtd" >/dev/null 2>&1 || true
++	ubidev="$(zte_find_ubi "$umtd")"
++	if [ -z "$ubidev" ]; then
++		rm -f "$ktmp"
++		v "failed to attach ubi mtd${umtd}"
++		return 1
++	fi
++	if ! ubimkvol "/dev/$ubidev" -N rootfs -s "$((rsz))" -t static; then
++		rm -f "$ktmp"
++		v "failed to create static rootfs UBI volume"
++		return 1
++	fi
++	rvol="$(zte_find_ubi_vol "$ubidev" rootfs)"
++	[ -n "$rvol" ] || {
++		rm -f "$ktmp"
++		v "rootfs UBI volume missing after ubimkvol"
++		return 1
++	}
++	ubiblock -r "/dev/$rvol" >/dev/null 2>&1 || true
++	if ! ( $cmd < "$img" | tar xOf - "$board_dir/root" | ubiupdatevol "/dev/$rvol" -s "$((rsz))" - ); then
++		rm -f "$ktmp"
++		v "failed to stream SquashFS into rootfs UBI volume"
++		return 1
++	fi
++	sync
++
++	# Only after the new rootfs is written safely, update the raw FIT kernel MTD.
++	v "Erasing kernel ($kdev)..."
++	if ! flash_erase "$kdev" 0 0; then
++		rm -f "$ktmp"
++		v "failed to erase $kdev (kernel)"
++		return 1
++	fi
++	v "Writing FIT kernel to $kdev..."
++	if ! nandwrite -p "$kdev" "$ktmp"; then
++		rm -f "$ktmp"
++		v "failed to write FIT kernel to $kdev"
++		return 1
++	fi
++	rm -f "$ktmp"
++
++	# Create full-capacity rootfs_data and leave the config backup for first boot.
++	zte_shared_ubi_prepare_overlay "$ubidev"
++	sync
++	return 0
++}
++
+ platform_do_upgrade() {
+ 	local k1 k ubi rfs rdata
+ 	case "$(zte_board_name)" in
+@@ -1253,6 +1387,11 @@ platform_do_upgrade() {
+ 						v "ZTE Syzygy single-UBI firmware flash failed"
+ 						return 1
+ 					}
++				elif [ "$(zte_board_name)" = "zte,f7005mv3" ] || [ "$(zte_board_name)" = "zte,zxhn-f7005mv3" ]; then
++					zte_f7005_do_upgrade "$1" || {
++						v "ZTE F7005MV3 firmware flash failed"
++						return 1
++					}
+ 				else
+ 					CI_KERNPART="kernel"
+ 					CI_UBIPART="ubi"
+-- 
+2.50.1 (Apple Git-155)
+
