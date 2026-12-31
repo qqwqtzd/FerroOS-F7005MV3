@@ -1,7 +1,7 @@
-From de8518f6f965bec0d0c604b32f77db7f212710e6 Mon Sep 17 00:00:00 2001
+From 7b084d110c226b3cbead5a785b8fd2f4e026f9b3 Mon Sep 17 00:00:00 2001
 From: FerroOS F7005MV3 Port <bot@example.invalid>
 Date: Thu, 31 Dec 2026 09:43:53 +0800
-Subject: [PATCH 05/10] zte-ota: recognise zte,f7005mv3 topology, label and
+Subject: [PATCH 05/12] zte-ota: recognise zte,f7005mv3 topology, label and
  compat invariant
 
 - normalize_board(): accept zte_f7005mv3 / zte,zxhn-f7005mv3 / zte_zxhn-f7005mv3
@@ -187,5 +187,5 @@ index bdaac1b..4ea57a0 100644
      fn detects_bpi_r4_without_proc_mtd_and_validates_fit_sysupgrade_invariants() {
          let root = temp_root("bpi-r4-fit");
 -- 
-2.56.1
+2.50.1 (Apple Git-155)
 

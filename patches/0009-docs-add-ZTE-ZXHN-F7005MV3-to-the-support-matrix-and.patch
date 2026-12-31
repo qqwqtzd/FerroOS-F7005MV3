@@ -1,7 +1,7 @@
-From b1ccdd4f8f133dc13e979a974ca6a4db59d96a60 Mon Sep 17 00:00:00 2001
+From 6f1506176150a51bf2632e23d38eab62bdbeea7a Mon Sep 17 00:00:00 2001
 From: FerroOS F7005MV3 Port <bot@example.invalid>
 Date: Thu, 31 Dec 2026 09:43:54 +0800
-Subject: [PATCH 09/10] docs: add ZTE ZXHN F7005MV3 to the support matrix and
+Subject: [PATCH 09/12] docs: add ZTE ZXHN F7005MV3 to the support matrix and
  install guide
 
 - README-FERROOS.md / docs/SUPPORTED_DEVICES.md: new community-preview row
@@ -214,5 +214,5 @@ index e713edc..133cdb5 100644
  ---
  
 -- 
-2.56.1
+2.50.1 (Apple Git-155)
 

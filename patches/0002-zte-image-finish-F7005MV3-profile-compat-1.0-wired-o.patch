@@ -1,7 +1,7 @@
-From fd65faa79e46b6cdf47764c140c8157e686b8982 Mon Sep 17 00:00:00 2001
+From b6ee3f1e25a27ae029091717514ab03e68020a05 Mon Sep 17 00:00:00 2001
 From: FerroOS F7005MV3 Port <bot@example.invalid>
 Date: Thu, 31 Dec 2026 09:20:37 +0800
-Subject: [PATCH 02/10] zte: image: finish F7005MV3 profile (compat 1.0,
+Subject: [PATCH 02/12] zte: image: finish F7005MV3 profile (compat 1.0,
  wired-only packages)
 
 The upstream Device/zte_f7005mv3 definition inherited the unconditional
@@ -51,5 +51,5 @@ index 41ffcab..f90efe5 100644
  endef
  TARGET_DEVICES += zte_f7005mv3
 -- 
-2.56.1
+2.50.1 (Apple Git-155)
 
