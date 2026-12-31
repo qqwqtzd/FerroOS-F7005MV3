@@ -1,0 +1,35 @@
+From a2e42254276f51763a2dd395d235d8740add3602 Mon Sep 17 00:00:00 2001
+From: FerroOS F7005MV3 Port <bot@example.invalid>
+Date: Thu, 31 Dec 2026 20:44:03 +0800
+Subject: [PATCH 15/15] fix(configs): build kmod-nft-bridge into F7005MV3 image
+
+Boot log on real F7005MV3 showed:
+  daemon.err modprobe: failed to find a module named nft_meta_bridge
+because ferroos-f7005mv3.defconfig carried CONFIG_PACKAGE_kmod-nft-bridge=m
+(inherited from the F7015TV3 defconfig) instead of =y. The kernel builds
+CONFIG_NFT_BRIDGE_META=m, but the kmod package was not installed in the
+image, so sec_guard falls back to inet mode and every boot logs a
+modprobe error. G100/PT1500 defconfigs already use =y.
+
+Switch to CONFIG_PACKAGE_kmod-nft-bridge=y so nft_meta_bridge.ko /
+nft_reject_bridge.ko / nf_conntrack_bridge.ko ship in the image.
+---
+ configs/ferroos-f7005mv3.defconfig | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/configs/ferroos-f7005mv3.defconfig b/configs/ferroos-f7005mv3.defconfig
+index 9d588fe..9214c99 100644
+--- a/configs/ferroos-f7005mv3.defconfig
++++ b/configs/ferroos-f7005mv3.defconfig
+@@ -312,7 +312,7 @@ CONFIG_PACKAGE_kmod-ipt-socket=m
+ CONFIG_PACKAGE_kmod-ipt-nfqueue=m
+ CONFIG_PACKAGE_kmod-nf-conntrack-netlink=m
+ CONFIG_PACKAGE_kmod-nft-compat=m
+-CONFIG_PACKAGE_kmod-nft-bridge=m
++CONFIG_PACKAGE_kmod-nft-bridge=y
+ CONFIG_PACKAGE_kmod-nft-queue=m
+ CONFIG_PACKAGE_kmod-nft-arp=m
+ CONFIG_PACKAGE_kmod-nft-dup-inet=m
+-- 
+2.50.1 (Apple Git-155)
+

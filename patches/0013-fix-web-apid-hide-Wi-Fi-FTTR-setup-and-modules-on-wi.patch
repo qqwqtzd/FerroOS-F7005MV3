@@ -1,7 +1,7 @@
 From f8cbf393b32a9fbf58e7ebd340a97f4a94f581df Mon Sep 17 00:00:00 2001
 From: FerroOS F7005MV3 Port <bot@example.invalid>
 Date: Thu, 31 Dec 2026 17:42:45 +0800
-Subject: [PATCH 13/14] fix(web,apid): hide Wi-Fi/FTTR setup and modules on
+Subject: [PATCH 13/15] fix(web,apid): hide Wi-Fi/FTTR setup and modules on
  wired-only boards
 MIME-Version: 1.0
 Content-Type: text/plain; charset=UTF-8
