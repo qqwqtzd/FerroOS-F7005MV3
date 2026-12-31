@@ -1,7 +1,7 @@
 From 87726a475d84f66f83e942799d955db9d778dd8e Mon Sep 17 00:00:00 2001
 From: FerroOS F7005MV3 Port <bot@example.invalid>
 Date: Thu, 31 Dec 2026 09:43:54 +0800
-Subject: [PATCH 08/12] multi-board: register zte,f7005mv3 in the OTA manifest
+Subject: [PATCH 08/13] multi-board: register zte,f7005mv3 in the OTA manifest
  generator
 
 Add a community BoardSpec (single_ubi_no_rescue, sysupgrade_bin, compat 1.0)

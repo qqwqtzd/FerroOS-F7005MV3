@@ -1,7 +1,7 @@
 From 7b084d110c226b3cbead5a785b8fd2f4e026f9b3 Mon Sep 17 00:00:00 2001
 From: FerroOS F7005MV3 Port <bot@example.invalid>
 Date: Thu, 31 Dec 2026 09:43:53 +0800
-Subject: [PATCH 05/12] zte-ota: recognise zte,f7005mv3 topology, label and
+Subject: [PATCH 05/13] zte-ota: recognise zte,f7005mv3 topology, label and
  compat invariant
 
 - normalize_board(): accept zte_f7005mv3 / zte,zxhn-f7005mv3 / zte_zxhn-f7005mv3

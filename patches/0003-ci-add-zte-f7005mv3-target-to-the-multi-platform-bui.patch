@@ -1,7 +1,7 @@
 From 7a8e2c4ee3e0ed8c2d938d02e4e53ebfb4d597e3 Mon Sep 17 00:00:00 2001
 From: FerroOS F7005MV3 Port <bot@example.invalid>
 Date: Thu, 31 Dec 2026 09:20:37 +0800
-Subject: [PATCH 03/12] ci: add zte-f7005mv3 target to the multi-platform build
+Subject: [PATCH 03/13] ci: add zte-f7005mv3 target to the multi-platform build
  matrix
 
 Add the zte-f7005mv3 CATALOG entry (in-tree-zte, profile zte_f7005mv3,
