@@ -1,0 +1,170 @@
+From 27c989bc270877730a3cc19e09fa730c1fb42c6b Mon Sep 17 00:00:00 2001
+From: FerroOS F7005MV3 Port <bot@example.invalid>
+Date: Thu, 31 Dec 2026 09:43:53 +0800
+Subject: [PATCH 4/9] zte-hal: add BOARD_F7005MV3 board profile
+
+ZTE ZXHN F7005MV3 (China Mobile wired-only 10G XG-PON ONU, HW V3.0, vid=5):
+- ZX279133 / 512 MiB / 256 MiB SkyHigh SPI-NAND
+- 16 MiB FIT kernel @ 0x00700000 + 233 MiB dynamic UBI @ 0x01700000 (compat 1.0)
+- 1x 2.5GbE RTL8221B + 3x 1GbE (QUAD_PORT_2P5G_PORTS), USB 3.0 + USB 2.0
+- GN28L97B XG-PON BOSA (txp gpio2.2), no Wi-Fi, no downstream FTTR
+- thermal/OPP ceiling identical to the F7015TV3 wired sibling (1200 MHz)
+
+Register it in ALL_BOARDS and extend the zte-hal unit tests with exact
+flash geometry, port speeds, USB presence and cross-board alias checks.
+---
+ .../zte/zte-rs/crates/zte-hal/src/boards.rs   | 64 +++++++++++++++++++
+ package/zte/zte-rs/crates/zte-hal/src/lib.rs  | 48 +++++++++++++-
+ 2 files changed, 111 insertions(+), 1 deletion(-)
+
+diff --git a/package/zte/zte-rs/crates/zte-hal/src/boards.rs b/package/zte/zte-rs/crates/zte-hal/src/boards.rs
+index 2a1ed2a..c7f6d53 100644
+--- a/package/zte/zte-rs/crates/zte-hal/src/boards.rs
++++ b/package/zte/zte-rs/crates/zte-hal/src/boards.rs
+@@ -1140,6 +1140,69 @@ pub const BOARD_F7015TV3: BoardProfile = BoardProfile {
+     has_usb3: false,
+ };
+ 
++/// ZTE ZXHN F7005MV3 (China Mobile wired-only 10G XG-PON ONU, HW V3.0, `vid=5`).
++/// 256 MiB SkyHigh SPI-NAND: 7 MiB factory read-only region (u-boot 3M / others 2M /
++/// parameter tags 2M) + 16 MiB FIT kernel @ 0x0070_0000 + 233 MiB dynamic UBI
++/// @ 0x0170_0000; 1x 2.5GbE RTL8221B + 3x 1GbE; USB 3.0 + USB 2.0; GN28L97B XG-PON
++/// BOSA; no Wi-Fi and no downstream FTTR.
++pub const BOARD_F7005MV3: BoardProfile = BoardProfile {
++    compatible: "zte,f7005mv3",
++    aliases: &["zte,zxhn-f7005mv3", "f7005mv3"],
++    model: "ZTE ZXHN F7005MV3",
++    board_vid: 5,
++    soc: SocFamily::Zx279133,
++    ram_mb: 512,
++    flash: FlashLayout {
++        flash_mb: 256,
++        ubi_mb: 233,
++        kernel_mb: 16,
++        kernel_offset: 0x0070_0000,
++        ubi_offset: 0x0170_0000,
++        peb_kib: 128,
++        compat_version: "1.0",
++        paramtag_mtd: "parameter tags",
++        wlan_mtd: "",
++    },
++    optical: OpticalBusSpec {
++        upstream_i2c_bus: 0,
++        upstream_bosa_chip: "GN28L97",
++        upstream_i2c_addr: 0x50,
++        txp_gpio: "gpio2.2",
++        pon_power_gpio: None,
++        fttr_i2c_bus: None,
++        fttr_bosa_chip: None,
++        fttr_i2c_addr: None,
++        fttr_cal_file: None,
++        companion_chip: None,
++        companion_spi_bus: None,
++    },
++    wifi: WifiSpec {
++        chipset: "none",
++        standard: "none",
++        pci_id: "",
++        caldata_source: "",
++        eeprom_file: "",
++        woe_supported: false,
++        woe_tcf_supported: false,
++        woe_ext_desc_32b: false,
++        mlo_supported: false,
++        max_24g_bw_mhz: 0,
++        max_5g_bw_mhz: 0,
++    },
++    thermal_cpu: ThermalCpuSpec {
++        hwmon_name: "zx279133_pvt",
++        fixed_vcore_rail: true,
++        min_cpu_mhz: 500,
++        max_cpu_mhz: 1200,
++        blocked_mhz: BLOCKED_1300_1400,
++        throttle_temp_c: 85,
++        critical_temp_c: 100,
++    },
++    ports: QUAD_PORT_2P5G_PORTS,
++    has_usb2: true,
++    has_usb3: true,
++};
++
+ pub const BOARD_YOUHUA_PT1500_H10: BoardProfile = BoardProfile {
+     compatible: "youhua,pt1500-h10-2p5g",
+     aliases: &[
+@@ -1372,6 +1435,7 @@ pub static ALL_BOARDS: &[BoardProfile] = &[
+     BOARD_G100S_17N3,
+     BOARD_G100P_17N3_256M,
+     BOARD_F7015TV3,
++    BOARD_F7005MV3,
+     BOARD_F7715TV3,
+     BOARD_G100P_17N6,
+     BOARD_G7615V2,
+diff --git a/package/zte/zte-rs/crates/zte-hal/src/lib.rs b/package/zte/zte-rs/crates/zte-hal/src/lib.rs
+index c097559..1f3450c 100644
+--- a/package/zte/zte-rs/crates/zte-hal/src/lib.rs
++++ b/package/zte/zte-rs/crates/zte-hal/src/lib.rs
+@@ -10,7 +10,8 @@ pub mod ports;
+ pub use boards::{
+     effective_board_vid, ports_for_board_vid, smac0_owner_for_board_vid, BoardProfile,
+     FlashLayout, OpticalBusSpec, PortRole, PortSpec, PortSpeed, SocFamily, ThermalCpuSpec,
+-    WifiSpec, ALL_BOARDS, BOARD_F7015TV3, BOARD_F7715TV3, BOARD_G100P_17N3_256M, BOARD_G100P_17N6,
++    WifiSpec, ALL_BOARDS, BOARD_F7005MV3, BOARD_F7015TV3, BOARD_F7715TV3, BOARD_G100P_17N3_256M,
++    BOARD_G100P_17N6,
+     BOARD_G100S_17N3, BOARD_G7615A_132, BOARD_G7615V2, BOARD_G7615_132, BOARD_G7715V5,
+     BOARD_TIANYI_TYFCA1_2P5G, BOARD_YOUHUA_PT1500_H01, BOARD_YOUHUA_PT1500_H10,
+     BOARD_YOUHUA_PT1570_H10_CT, BOARD_YOUHUA_PT1570_H10_CU, BOARD_YOUHUA_PT1570_R10_4GE,
+@@ -137,6 +138,51 @@ mod tests {
+                 .compatible,
+             "zte,f7015tv3"
+         );
++
++        // ZTE ZXHN F7005MV3 (China Mobile wired-only, vid=5): 16 MiB kernel @
++        // 0x00700000 + 233 MiB UBI @ 0x01700000, 4 ports, USB 3.0 + USB 2.0.
++        let f7005 = find_board("zte,f7005mv3").expect("f7005mv3");
++        assert_eq!(f7005.board_vid, 5);
++        assert_eq!(f7005.soc, SocFamily::Zx279133);
++        assert_eq!(f7005.ram_mb, 512);
++        assert_eq!(f7005.flash.flash_mb, 256);
++        assert_eq!(f7005.flash.ubi_mb, 233);
++        assert_eq!(f7005.flash.kernel_mb, 16);
++        assert_eq!(
++            (f7005.flash.kernel_offset, f7005.flash.ubi_offset),
++            (0x0070_0000, 0x0170_0000)
++        );
++        assert_eq!(f7005.flash.compat_version, "1.0");
++        assert!(!f7005.has_wifi());
++        assert!(!f7005.has_fttr_miniolt());
++        assert!(f7005.has_pon());
++        assert!(f7005.has_usb2 && f7005.has_usb3);
++        assert_eq!(f7005.wifi.chipset, "none");
++        assert_eq!(f7005.optical.upstream_bosa_chip, "GN28L97");
++        assert_eq!(f7005.thermal_cpu.max_cpu_mhz, 1200);
++        assert_eq!(f7005.port("lan1").unwrap().max_speed, PortSpeed::Mbps2500);
++        assert_eq!(f7005.port("lan2").unwrap().max_speed, PortSpeed::Mbps1000);
++        assert_eq!(f7005.port("lan3").unwrap().max_speed, PortSpeed::Mbps1000);
++        assert_eq!(f7005.port("lan4").unwrap().max_speed, PortSpeed::Mbps1000);
++        assert!(f7005.port("lan5").is_none());
++        assert!(f7005.port("pon").is_some());
++        assert_eq!(caldata_routing(f7005).target_eeprom_path, "");
++        assert_eq!(
++            detect_board_from_compat(&["zte,zxhn-f7005mv3".into(), "zte,zx279133".into()])
++                .expect("f7005mv3 alias")
++                .compatible,
++            "zte,f7005mv3"
++        );
++        // The F7005MV3 and its sibling F7015TV3 share the same port/PHY layout but
++        // MUST NOT be folded into one board id (different flash offsets + USB).
++        assert_ne!(
++            detect_board_from_compat(&["zte,zxhn-f7005mv3".into()])
++                .unwrap()
++                .compatible,
++            detect_board_from_compat(&["zte,zxhn-f7015tv3".into()])
++                .unwrap()
++                .compatible
++        );
+     }
+ 
+     #[test]
+-- 
+2.56.1
+

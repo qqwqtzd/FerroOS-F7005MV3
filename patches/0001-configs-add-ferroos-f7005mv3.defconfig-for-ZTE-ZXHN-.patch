@@ -1,0 +1,353 @@
+From 19ab543f6cab27c58ff67dfbfd624da608d04bdc Mon Sep 17 00:00:00 2001
+From: FerroOS F7005MV3 Port <bot@example.invalid>
+Date: Thu, 31 Dec 2026 09:20:37 +0800
+Subject: [PATCH 1/9] configs: add ferroos-f7005mv3.defconfig for ZTE ZXHN
+ F7005MV3
+
+Derived from ferroos-f7015tv3.defconfig (same wired-only ZX279133 /
+RTL8221B / GN28L97 platform), selecting DEVICE_zte_f7005mv3 and keeping
+the USB host + mass-storage packages that F7005MV3 needs (USB 3.0 +
+USB 2.0 ports). Wi-Fi / FTTR / LuCI stay stripped.
+---
+ configs/ferroos-f7005mv3.defconfig | 329 +++++++++++++++++++++++++++++
+ 1 file changed, 329 insertions(+)
+ create mode 100644 configs/ferroos-f7005mv3.defconfig
+
+diff --git a/configs/ferroos-f7005mv3.defconfig b/configs/ferroos-f7005mv3.defconfig
+new file mode 100644
+index 0000000..922f6f8
+--- /dev/null
++++ b/configs/ferroos-f7005mv3.defconfig
+@@ -0,0 +1,329 @@
++# SPDX-License-Identifier: GPL-2.0-only
++# FerroOS — ZTE ZXHN F7005MV3 (China Mobile wired-only 2.5G XG-PON ONT)
++# Hardware: ZX279133 (2x Cortex-A53 @ 1200 MHz), 512 MiB DDR3, 256 MiB SPI-NAND
++#           (SkyHigh ML02G300WHI00; 16 MiB kernel @ 0x00700000 + 233 MiB shared
++#           UBI @ 0x01700000), RTL8221B 2.5GbE (lan1) + 3x 1GbE (lan2..lan4),
++#           GN28L97B XG-PON BOSA, USB 3.0 + USB 2.0 (no Wi-Fi, no FTTR).
++# Stack:    Pure FerroOS native control plane (zte-core, ferro-web, ferro-ipsec-gw,
++#           zte-ota), zero LuCI, zero Wi-Fi/Mesh/Roaming, zero FTTR.
++
++CONFIG_TARGET_zte=y
++CONFIG_TARGET_zte_zx279133=y
++CONFIG_TARGET_zte_zx279133_DEVICE_zte_f7005mv3=y
++# CONFIG_ALL_KMODS is not set
++CONFIG_BUSYBOX_CUSTOM=y
++# CONFIG_GOLANG_BUILD_BOOTSTRAP is not set
++
++# --- Kernel ZRAM (LZ4 default, zero bloat) ---
++# CONFIG_KERNEL_ZRAM_BACKEND_FORCE_LZO is not set
++CONFIG_KERNEL_ZRAM_BACKEND_LZ4=y
++CONFIG_KERNEL_ZRAM_BACKEND_ZSTD=y
++CONFIG_KERNEL_ZRAM_BACKEND_LZO=y
++CONFIG_KERNEL_ZRAM_DEF_COMP_LZ4=y
++# CONFIG_KERNEL_ZRAM_DEF_COMP_LZO is not set
++# CONFIG_KERNEL_ZRAM_DEF_COMP_LZORLE is not set
++# CONFIG_KERNEL_ZRAM_DEF_COMP_ZSTD is not set
++
++# --- Pure FerroOS 6.2.0 Wired-Only Native Stack (Zero LuCI / Zero iStoreOS) ---
++CONFIG_PACKAGE_ferro-base-defaults=y
++CONFIG_PACKAGE_ferro-web=y
++CONFIG_PACKAGE_zte-core=y
++CONFIG_PACKAGE_ferro-ipsec-gw=y
++CONFIG_PACKAGE_rpcd=y
++CONFIG_PACKAGE_zte-pon-core=y
++CONFIG_PACKAGE_zte-pon-tools=y
++CONFIG_PACKAGE_zte-pon-runtime=y
++CONFIG_PACKAGE_npu-qos=y
++CONFIG_PACKAGE_sqm-npu-policy=y
++CONFIG_PACKAGE_zte-sqm-runtime=y
++CONFIG_PACKAGE_zte-iptv-runtime=y
++CONFIG_PACKAGE_zte-iptv-msd=y
++CONFIG_PACKAGE_zte-iptv-omcproxy=y
++CONFIG_PACKAGE_uhttpd=y
++CONFIG_PACKAGE_libustream-openssl=y
++CONFIG_PACKAGE_libustream-mbedtls=m
++CONFIG_PACKAGE_openssl-util=y
++CONFIG_PACKAGE_uboot-envtools=y
++CONFIG_PACKAGE_jq=y
++CONFIG_PACKAGE_kmod-i2c-gpio=y
++CONFIG_PACKAGE_i2c-tools=y
++CONFIG_PACKAGE_kmod-mdio-netlink=y
++CONFIG_PACKAGE_mdio-tools=y
++CONFIG_PACKAGE_ethtool-full=y
++CONFIG_PACKAGE_zram-swap=y
++CONFIG_PACKAGE_kmod-zram=y
++CONFIG_PACKAGE_kmod-lib-lz4=y
++CONFIG_PACKAGE_kmod-lib-lzo=y
++CONFIG_PACKAGE_kmod-lib-zstd=y
++CONFIG_PACKAGE_kmod-tcp-bbr=y
++CONFIG_PACKAGE_kmod-macvlan=y
++CONFIG_PACKAGE_kmod-nf-socket=y
++CONFIG_PACKAGE_kmod-nf-tproxy=y
++CONFIG_PACKAGE_kmod-nft-socket=y
++CONFIG_PACKAGE_kmod-nft-tproxy=y
++CONFIG_PACKAGE_kmod-nft-connlimit=y
++CONFIG_PACKAGE_kmod-inet-diag=y
++CONFIG_KERNEL_INET_DIAG=y
++CONFIG_PACKAGE_miniupnpd-nftables=y
++CONFIG_PACKAGE_etherwake=y
++CONFIG_PACKAGE_ttyd=y
++CONFIG_PACKAGE_ddns-scripts=y
++CONFIG_PACKAGE_ddns-scripts-alidns=y
++CONFIG_PACKAGE_ddns-scripts-cloudflare=y
++CONFIG_PACKAGE_ddns-scripts-dnspod=y
++CONFIG_PACKAGE_ddns-scripts-dnspod-v3=y
++CONFIG_PACKAGE_ddns-scripts-noip=y
++CONFIG_PACKAGE_ddns-scripts-services=y
++CONFIG_PACKAGE_ddnsto=m
++
++# --- Hardware-Accelerated IPsec Split-Tunnel Gateway (ZX279133 BTTL SEC + strongSwan) ---
++CONFIG_PACKAGE_strongswan=y
++CONFIG_PACKAGE_strongswan-charon=y
++CONFIG_PACKAGE_strongswan-swanctl=y
++CONFIG_PACKAGE_strongswan-mod-aes=y
++CONFIG_PACKAGE_strongswan-mod-attr=y
++CONFIG_PACKAGE_strongswan-mod-curve25519=y
++CONFIG_PACKAGE_strongswan-mod-gcm=y
++CONFIG_PACKAGE_strongswan-mod-gmp=y
++CONFIG_PACKAGE_strongswan-mod-hmac=y
++CONFIG_PACKAGE_strongswan-mod-kdf=y
++CONFIG_PACKAGE_strongswan-mod-kernel-netlink=y
++CONFIG_PACKAGE_strongswan-mod-pem=y
++CONFIG_PACKAGE_strongswan-mod-pubkey=y
++CONFIG_PACKAGE_strongswan-mod-random=y
++CONFIG_PACKAGE_strongswan-mod-sha1=y
++CONFIG_PACKAGE_strongswan-mod-sha2=y
++CONFIG_PACKAGE_strongswan-mod-socket-default=y
++CONFIG_PACKAGE_strongswan-mod-vici=y
++CONFIG_PACKAGE_strongswan-mod-x509=y
++
++# --- Strip ALL LuCI & iStoreOS Packages ---
++# CONFIG_PACKAGE_istoreos-files is not set
++# CONFIG_PACKAGE_istoreos-intl is not set
++# CONFIG_PACKAGE_luci is not set
++# CONFIG_PACKAGE_luci-light is not set
++# CONFIG_PACKAGE_luci-base is not set
++# CONFIG_PACKAGE_luci-ssl-openssl is not set
++# CONFIG_PACKAGE_luci-theme-zwrt is not set
++# CONFIG_PACKAGE_luci-theme-argon is not set
++# CONFIG_PACKAGE_luci-theme-bootstrap is not set
++# CONFIG_PACKAGE_luci-theme-design is not set
++# CONFIG_PACKAGE_luci-app-argon-config is not set
++# CONFIG_PACKAGE_luci-app-quickstart is not set
++# CONFIG_PACKAGE_luci-app-store is not set
++# CONFIG_PACKAGE_luci-app-cpufreq is not set
++# CONFIG_PACKAGE_luci-app-zte-home is not set
++# CONFIG_PACKAGE_luci-app-zte-pon is not set
++# CONFIG_PACKAGE_luci-app-zte-sqm is not set
++# CONFIG_PACKAGE_luci-app-zte-roam is not set
++# CONFIG_PACKAGE_luci-app-zte-iptv is not set
++# CONFIG_PACKAGE_luci-app-zte-fttr is not set
++# CONFIG_PACKAGE_luci-app-zte-mesh is not set
++# CONFIG_PACKAGE_luci-app-zte-fwslot is not set
++# CONFIG_PACKAGE_quickstart is not set
++# CONFIG_PACKAGE_taskd is not set
++# CONFIG_PACKAGE_uhttpd-mod-ubus is not set
++# CONFIG_PACKAGE_rpcd-mod-rrdns is not set
++# CONFIG_PACKAGE_rpcd-mod-ucode is not set
++
++# --- Strip ALL Wi-Fi, Mesh, Roaming, FTTR & ZX279201 Packages (Pure Wired ONT) ---
++# CONFIG_PACKAGE_kmod-cfg80211 is not set
++# CONFIG_PACKAGE_kmod-mac80211 is not set
++# CONFIG_PACKAGE_kmod-mac80211-hwsim is not set
++# CONFIG_PACKAGE_kmod-mt76 is not set
++# CONFIG_PACKAGE_kmod-mt7601u is not set
++# CONFIG_PACKAGE_kmod-mt7603 is not set
++# CONFIG_PACKAGE_kmod-mt7615e is not set
++# CONFIG_PACKAGE_kmod-mt7615-firmware is not set
++# CONFIG_PACKAGE_kmod-mt7622-firmware is not set
++# CONFIG_PACKAGE_kmod-mt7663s is not set
++# CONFIG_PACKAGE_kmod-mt7663u is not set
++# CONFIG_PACKAGE_kmod-mt76x0e is not set
++# CONFIG_PACKAGE_kmod-mt76x0u is not set
++# CONFIG_PACKAGE_kmod-mt76x2 is not set
++# CONFIG_PACKAGE_kmod-mt76x2u is not set
++# CONFIG_PACKAGE_kmod-mt7915e is not set
++# CONFIG_PACKAGE_kmod-mt7915-firmware is not set
++# CONFIG_PACKAGE_kmod-mt7916-firmware is not set
++# CONFIG_PACKAGE_kmod-mt7921e is not set
++# CONFIG_PACKAGE_kmod-mt7921s is not set
++# CONFIG_PACKAGE_kmod-mt7921u is not set
++# CONFIG_PACKAGE_kmod-mt7921-firmware is not set
++# CONFIG_PACKAGE_kmod-mt7922-firmware is not set
++# CONFIG_PACKAGE_kmod-mt7925e is not set
++# CONFIG_PACKAGE_kmod-mt7925u is not set
++# CONFIG_PACKAGE_kmod-mt7925-firmware is not set
++# CONFIG_PACKAGE_kmod-mt7990-firmware is not set
++# CONFIG_PACKAGE_kmod-mt7992-firmware is not set
++# CONFIG_PACKAGE_kmod-mt7992-23-firmware is not set
++# CONFIG_PACKAGE_kmod-mt7996e is not set
++# CONFIG_PACKAGE_kmod-mt7996-firmware is not set
++# CONFIG_PACKAGE_kmod-mt7996-233-firmware is not set
++# CONFIG_PACKAGE_kmod-ath is not set
++# CONFIG_PACKAGE_kmod-ath5k is not set
++# CONFIG_PACKAGE_kmod-ath6kl-sdio is not set
++# CONFIG_PACKAGE_kmod-ath6kl-usb is not set
++# CONFIG_PACKAGE_kmod-ath9k is not set
++# CONFIG_PACKAGE_kmod-ath9k-htc is not set
++# CONFIG_PACKAGE_kmod-ath10k is not set
++# CONFIG_PACKAGE_kmod-ath10k-ct is not set
++# CONFIG_PACKAGE_kmod-ath11k is not set
++# CONFIG_PACKAGE_kmod-ath11k-pci is not set
++# CONFIG_PACKAGE_kmod-ath12k is not set
++# CONFIG_PACKAGE_kmod-iwlwifi is not set
++# CONFIG_PACKAGE_kmod-brcmfmac is not set
++# CONFIG_PACKAGE_kmod-brcmsmac is not set
++# CONFIG_PACKAGE_kmod-brcmutil is not set
++# CONFIG_PACKAGE_kmod-rtw88-8821ce is not set
++# CONFIG_PACKAGE_kmod-rtw88-8822be is not set
++# CONFIG_PACKAGE_kmod-rtw88-8822ce is not set
++# CONFIG_PACKAGE_kmod-rtw89-8852ae is not set
++# CONFIG_PACKAGE_kmod-rtw89-8852be is not set
++# CONFIG_PACKAGE_kmod-rtw89-8852ce is not set
++# CONFIG_PACKAGE_wpad-openssl is not set
++# CONFIG_PACKAGE_wpad-basic-mbedtls is not set
++# CONFIG_PACKAGE_wpad-basic-wolfssl is not set
++# CONFIG_PACKAGE_hostapd-common is not set
++# CONFIG_PACKAGE_hostapd-utils is not set
++# CONFIG_PACKAGE_iw is not set
++# CONFIG_PACKAGE_iwinfo is not set
++# CONFIG_PACKAGE_usteer is not set
++# CONFIG_PACKAGE_zte-wifi7-runtime is not set
++# CONFIG_PACKAGE_zte-roam-runtime is not set
++# CONFIG_PACKAGE_zte-wlan-caldata is not set
++# CONFIG_PACKAGE_zte-meshd is not set
++# CONFIG_PACKAGE_zmeshd is not set
++# CONFIG_PACKAGE_zmeshd-ir is not set
++# CONFIG_PACKAGE_zmesh-ctl is not set
++# CONFIG_PACKAGE_zmesh-agent is not set
++# CONFIG_PACKAGE_prplmesh is not set
++# CONFIG_PACKAGE_prplmesh-helper is not set
++# CONFIG_PACKAGE_kmod-zte-zx279201 is not set
++# CONFIG_PACKAGE_zte-fttrd is not set
++# CONFIG_PACKAGE_zte-miniolt is not set
++
++# --- USB host + mass storage (F7005MV3 has USB 3.0 + USB 2.0 ports) ---
++CONFIG_PACKAGE_kmod-usb-core=y
++CONFIG_PACKAGE_kmod-usb-storage=y
++CONFIG_PACKAGE_kmod-usb-storage-uas=y
++# CONFIG_PACKAGE_kmod-usb-storage-extras is not set
++# CONFIG_PACKAGE_ksmbd-server is not set
++# CONFIG_PACKAGE_kmod-fs-ksmbd is not set
++# CONFIG_PACKAGE_avahi-dbus-daemon is not set
++# CONFIG_PACKAGE_dbus is not set
++# CONFIG_PACKAGE_wsdd2 is not set
++# CONFIG_PACKAGE_mdadm is not set
++# CONFIG_PACKAGE_smartd is not set
++# CONFIG_PACKAGE_smartmontools is not set
++# CONFIG_PACKAGE_davfs2 is not set
++# CONFIG_PACKAGE_btrfs-progs is not set
++# CONFIG_PACKAGE_parted is not set
++# CONFIG_PACKAGE_ntfs3-mount is not set
++# CONFIG_PACKAGE_cifsmount is not set
++# CONFIG_PACKAGE_exfat-mkfs is not set
++# CONFIG_PACKAGE_kmod-sound-core is not set
++# CONFIG_PACKAGE_kmod-dahdi is not set
++
++# --- Zero-ABI-Drift Signed Online Kmod Feed (Curated =m Set) ---
++# Exclude struct net_device-mutating kmods (kmod-nft-netdev, kmod-netconsole,
++# kmod-6lowpan, kmod-ieee802154, kmod-mpls) and colliding kmod-tun.
++CONFIG_SIGNED_PACKAGES=y
++# CONFIG_BUILDBOT is not set
++# CONFIG_PACKAGE_kmod-tun is not set
++# CONFIG_PACKAGE_kmod-nft-netdev is not set
++# CONFIG_PACKAGE_kmod-netconsole is not set
++# CONFIG_PACKAGE_kmod-6lowpan is not set
++# CONFIG_PACKAGE_kmod-ieee802154 is not set
++# CONFIG_PACKAGE_kmod-mpls is not set
++
++# Optional full Docker cgroup & CO-RE eBPF / BTF / XDP sockets (for dae/containers)
++CONFIG_KERNEL_CGROUP_FREEZER=y
++CONFIG_KERNEL_CGROUP_DEVICE=y
++CONFIG_KERNEL_XDP_SOCKETS=y
++CONFIG_KERNEL_DEBUG_INFO=y
++# CONFIG_KERNEL_DEBUG_INFO_REDUCED is not set
++CONFIG_KERNEL_DEBUG_INFO_BTF=y
++# CONFIG_KERNEL_DEBUG_INFO_BTF_MODULES is not set
++CONFIG_KERNEL_KALLSYMS=y
++CONFIG_KERNEL_KPROBES=y
++CONFIG_KERNEL_KPROBE_EVENTS=y
++CONFIG_KERNEL_BPF_EVENTS=y
++
++# Virtual Networking / Bridge / Netfilter / SQM (=m for App Store)
++CONFIG_PACKAGE_kmod-veth=m
++CONFIG_PACKAGE_kmod-br-netfilter=m
++CONFIG_PACKAGE_kmod-nf-ipvs=m
++CONFIG_PACKAGE_kmod-dummy=m
++CONFIG_PACKAGE_kmod-ipvlan=m
++CONFIG_PACKAGE_kmod-ifb=m
++CONFIG_PACKAGE_kmod-bonding=m
++CONFIG_PACKAGE_kmod-ipt-core=m
++CONFIG_PACKAGE_kmod-ipt-nat=m
++CONFIG_PACKAGE_kmod-ipt-nat6=m
++CONFIG_PACKAGE_kmod-ipt-conntrack=m
++CONFIG_PACKAGE_kmod-ipt-conntrack-extra=m
++CONFIG_PACKAGE_kmod-ipt-extra=m
++CONFIG_PACKAGE_kmod-ipt-physdev=m
++CONFIG_PACKAGE_kmod-ipt-ipset=m
++CONFIG_PACKAGE_kmod-ipt-raw=m
++CONFIG_PACKAGE_kmod-ipt-filter=m
++CONFIG_PACKAGE_kmod-ipt-tproxy=m
++CONFIG_PACKAGE_kmod-ipt-socket=m
++CONFIG_PACKAGE_kmod-ipt-nfqueue=m
++CONFIG_PACKAGE_kmod-nf-conntrack-netlink=m
++CONFIG_PACKAGE_kmod-nft-compat=m
++CONFIG_PACKAGE_kmod-nft-bridge=m
++CONFIG_PACKAGE_kmod-nft-queue=m
++CONFIG_PACKAGE_kmod-nft-arp=m
++CONFIG_PACKAGE_kmod-nft-dup-inet=m
++CONFIG_PACKAGE_kmod-ebtables=m
++CONFIG_PACKAGE_kmod-ebtables-ipv4=m
++CONFIG_PACKAGE_kmod-ebtables-ipv6=m
++CONFIG_PACKAGE_kmod-sched-core=m
++CONFIG_PACKAGE_kmod-sched-bpf=m
++CONFIG_PACKAGE_kmod-sched-cake=m
++CONFIG_PACKAGE_kmod-sched-ctinfo=m
++CONFIG_PACKAGE_kmod-sched-connmark=m
++CONFIG_PACKAGE_kmod-sched-flower=m
++
++# VPN / PPP / L2TP / PPTP / Geneve (=m; WireGuard, IPsec, XFRM, NPU-TUN, PPPoE already =y)
++CONFIG_PACKAGE_kmod-l2tp=m
++CONFIG_PACKAGE_kmod-l2tp-eth=m
++CONFIG_PACKAGE_kmod-l2tp-ip=m
++CONFIG_PACKAGE_kmod-pppol2tp=m
++CONFIG_PACKAGE_kmod-pptp=m
++CONFIG_PACKAGE_kmod-ppp-synctty=m
++CONFIG_PACKAGE_kmod-mppe=m
++CONFIG_PACKAGE_kmod-geneve=m
++
++# Diagnostics & Congestion Control (=m)
++CONFIG_PACKAGE_kmod-ikconfig=m
++CONFIG_PACKAGE_kmod-netlink-diag=m
++CONFIG_PACKAGE_kmod-xdp-sockets-diag=m
++CONFIG_PACKAGE_kmod-tcp-hybla=m
++CONFIG_PACKAGE_kmod-tcp-scalable=m
++
++# Target-scoped iptables-nft userspace compat (=m)
++CONFIG_PACKAGE_libxtables=m
++CONFIG_PACKAGE_libip4tc=m
++CONFIG_PACKAGE_libip6tc=m
++CONFIG_PACKAGE_libiptext=m
++CONFIG_PACKAGE_libiptext6=m
++CONFIG_PACKAGE_libiptext-nft=m
++CONFIG_PACKAGE_xtables-nft=m
++CONFIG_PACKAGE_iptables-nft=m
++CONFIG_PACKAGE_ip6tables-nft=m
++CONFIG_PACKAGE_iptables-mod-extra=m
++CONFIG_PACKAGE_iptables-mod-conntrack-extra=m
++CONFIG_PACKAGE_iptables-mod-ipopt=m
++CONFIG_PACKAGE_iptables-mod-filter=m
++
++# --- FerroOS 6.2.0 Release Version Metadata ---
++CONFIG_IMAGEOPT=y
++CONFIG_VERSIONOPT=y
++CONFIG_VERSION_DIST="FerroOS"
++CONFIG_VERSION_CODE="FerroOS"
++CONFIG_VERSION_HOME_URL="https://github.com/Heroicus/FerroOS"
++CONFIG_VERSION_BUG_URL="https://github.com/Heroicus/FerroOS/issues"
++# CONFIG_VERSION_FILENAMES is not set
++# CONFIG_VERSION_CODE_FILENAMES is not set
+-- 
+2.56.1
+

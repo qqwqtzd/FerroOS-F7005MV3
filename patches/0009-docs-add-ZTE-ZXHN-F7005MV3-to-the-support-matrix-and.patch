@@ -1,0 +1,204 @@
+From 2cef4462fe712792562e104a7b1b08e84a857040 Mon Sep 17 00:00:00 2001
+From: FerroOS F7005MV3 Port <bot@example.invalid>
+Date: Thu, 31 Dec 2026 09:43:54 +0800
+Subject: [PATCH 9/9] docs: add ZTE ZXHN F7005MV3 to the support matrix and
+ install guide
+
+- README-FERROOS.md / docs/SUPPORTED_DEVICES.md: new community-preview row
+  (ZX279133, 512M, 256M NAND, 1x2.5G + 3x1G, USB 3.0 + 2.0, no Wi-Fi/FTTR);
+  device counts 19 -> 20
+- docs/F7005MV3_INSTALL_ZH.md: 5-partition layout, factory backup, ZWRT ->
+  FerroOS sysupgrade path, stock -> bootweb/U-Boot env path, verification and
+  rescue notes
+---
+ README-FERROOS.md           |   9 ++--
+ docs/F7005MV3_INSTALL_ZH.md | 103 ++++++++++++++++++++++++++++++++++++
+ docs/SUPPORTED_DEVICES.md   |   5 +-
+ 3 files changed, 111 insertions(+), 6 deletions(-)
+ create mode 100644 docs/F7005MV3_INSTALL_ZH.md
+
+diff --git a/README-FERROOS.md b/README-FERROOS.md
+index 05e3e84..434f009 100644
+--- a/README-FERROOS.md
++++ b/README-FERROOS.md
+@@ -1,7 +1,7 @@
+ # FerroOS v6.2.0 — 纯 Rust 多平台光猫与万兆硬路由操作系统
+ 
+ <p align="center">
+-  <strong>Zero-LuCI · Pure-Rust Control Plane · Glacier Blue Shadcn UI · 5 大 SoC 家族 / 19 款设备</strong><br/>
++  <strong>Zero-LuCI · Pure-Rust Control Plane · Glacier Blue Shadcn UI · 5 大 SoC 家族 / 20 款设备</strong><br/>
+   基于 OpenWrt 25.12.x（Linux 6.12 / 7.3 LTS）深度重构：零依赖 Rust 控制面 <code>zte-core</code>（<code>ferro-apid</code> / <code>zte-ota</code> / <code>ferro-migrate</code> / <code>ferro-ipsec</code>）+ 158 KiB 首屏 Glacier Blue Web 控制台 + 全链路 8 域原子事务回滚。
+ </p>
+ 
+@@ -22,13 +22,13 @@
+ 
+ ---
+ 
+-## 硬件支持矩阵（5 大 SoC 家族 · 19 款设备）
++## 硬件支持矩阵（5 大 SoC 家族 · 20 款设备）
+ 
+ > **诚实成熟度分级说明**：
+ > - **🟢 真机实测正式版**：已完成真机多轮完整刷机、压力测试、OTA 升级与 90s 回滚验收，可直接用于主力生产环境。
+ > - **🧪 社区编译尝鲜版（欢迎实机反馈）**：已完成完整多平台 HAL 适配、防砖分区守卫、独立 defconfig 与主机单元测试验证，等待更多社区真机实测回报并持续完善。
+ 
+-### 1. 中兴 `ZX279133` 旗舰 10G 光猫家族（5 款）
++### 1. 中兴 `ZX279133` 旗舰 10G 光猫家族（6 款）
+ 
+ | 型号 | 成熟度 | SoC / 内存 / 闪存 | 端口 & 无线 | 硬件加速 | Defconfig |
+ | --- | --- | --- | --- | --- | --- |
+@@ -37,6 +37,7 @@
+ | **中兴 ZXEN G100P-17N3 (256M)** | **🟢 真机实测正式版** | ZX279133 (2×A53@1.2G) · 512M · 256M NAND | 10G PON + FTTR + 2.5G + 4×1G · MT7993 Wi-Fi 7 BE7200（含合扬 HYF2GQ4U 只读防砖保护） | ZTE NPU + ZCAM + WOE + BTTL SEC | [`g100p-17n3-256m-istoreos-25.12.defconfig`](configs/g100p-17n3-256m-istoreos-25.12.defconfig) |
+ | **中兴 ZXHN G7715V5** | **🧪 社区编译尝鲜版** | ZX279133 (2×A53@1.2G) · 512M · 256M NAND | 10G PON + FTTR + 1×2.5G + 3×1G · 高通 QCN9224 Wi-Fi 7 BE5000 (`ath12k` + MLO) | ZTE NPU + ZCAM + BTTL SEC | [`ferroos-g7715v5.defconfig`](configs/ferroos-g7715v5.defconfig) |
+ | **中兴 ZXHN F7015TV3** | **🧪 社区编译尝鲜版** | ZX279133 (2×A53@1.2G) · 512M · 256M NAND | 10G PON + 1×2.5G + 3×1G（纯有线、无 Wi-Fi/无 FTTR/无 USB） | ZTE NPU + ZCAM + BTTL SEC | [`ferroos-f7015tv3.defconfig`](configs/ferroos-f7015tv3.defconfig) |
++| **中兴 ZXHN F7005MV3** | **🧪 社区编译尝鲜版** | ZX279133 (2×A53@1.2G) · 512M · 256M NAND（16M kernel @0x700000 + 233M UBI @0x1700000） | XG-PON + 1×2.5G + 3×1G · USB 3.0 + USB 2.0（纯有线、无 Wi-Fi/无 FTTR，中国移动 `vid=5`） | ZTE NPU + ZCAM + BTTL SEC | [`ferroos-f7005mv3.defconfig`](configs/ferroos-f7005mv3.defconfig) |
+ 
+ ### 2. 中兴 `ZX279132` 四核光猫家族（2 款）
+ 
+@@ -123,7 +124,7 @@ bash tools/multi-board/run-gcp-multi.sh --help
+ 
+ - `package/zte/zte-rs/` — 纯 Rust 多合一控制面工作空间（`ferro-apid`, `zte-ota`, `ferro-migrate`, `ferro-ipsec`, `zte-hal`, `zte-npu-ctl`, `zte-sqm-ctl`, `zte-pon-core`, `zte-core-bin`）
+ - `package/zte/ferro-web/` — Glacier Blue Shadcn UI 源码与零依赖 ES2022 构建脚本
+-- `configs/` — 全 19 款设备的独立 OpenWrt 25.12 defconfig（全部强制 Zero-LuCI）
++- `configs/` — 全 20 款设备的独立 OpenWrt 25.12 defconfig（全部强制 Zero-LuCI）
+ - `tools/ferro-mcp/` — Ferro MCP AI 运维桥接器（零依赖 Node.js Stdio MCP Server）
+ - `tools/multi-board/` — 跨平台构建脚本、统一 OTA manifest 生成器与测试套件
+ - `.github/workflows/` — `ci-quality.yml`（含秘钥/SN/LOID/真实 MAC 零泄露扫描器）与 `build-matrix.yml`
+diff --git a/docs/F7005MV3_INSTALL_ZH.md b/docs/F7005MV3_INSTALL_ZH.md
+new file mode 100644
+index 0000000..3e8259e
+--- /dev/null
++++ b/docs/F7005MV3_INSTALL_ZH.md
+@@ -0,0 +1,103 @@
++# ZTE ZXHN F7005MV3 安装指南（FerroOS 社区尝鲜版）
++
++适用机型：**中国移动 ZTE ZXHN F7005MV3**（HW V3.0，`vid=5`）：ZX279133（2×A53）、512 MiB DDR3、
++256 MiB SPI-NAND（SkyHigh ML02G300WHI00）、1×2.5G RTL8221B + 3×1G、USB 3.0 + USB 2.0、
++GN28L97B XG-PON BOSA；无 Wi-Fi、无 FTTR、无 POTS。
++
++> [!WARNING]
++> **严禁跨板刷机**：F7005MV3 与 `F7015TV3`（230 MiB UBI @ `0x01900000`）、`F7005TV3`
++> （216 MiB UBI @ `0x02700000`）以及 `G100*` 的镜像**互不兼容**。刷错镜像会因分区/UBI
++> 布局不同而无法启动。首次刷入前请先完成原厂全分区备份。
++
++## 1. 分区布局（5 个 MTD 节点）
++
++| 偏移 | 大小 | 原厂 | FerroOS 布局 | 属性 |
++| --- | --- | --- | --- | --- |
++| `0x0000000` | 3 MiB | `u-boot` | `u-boot`（env 在 `0x280000`，128 KiB） | 只读，**绝不擦写** |
++| `0x0300000` | 2 MiB | `others` | `others`（尾部 `0x4C0000` 可放 bootweb 救砖程序） | 只读 |
++| `0x0500000` | 2 MiB | `parameter tags` | `parameter tags`（唯一 MAC / SN / LOID / 光校准） | 只读 |
++| `0x0700000` | 16 MiB | `wlan` + `usercfg` + `middle` + `kernel1` 前段 | `kernel`（16 MiB FIT 内核 + 内置 DTB） | 读写 |
++| `0x1700000` | 233 MiB | `kernel1` 余段 + `kernel2` + `osgi1/2` + `plugin_data` | `ubi`（`ubi0:rootfs` + `ubi0:rootfs_data`） | 读写 |
++
++- `/proc/mtd` 只有 5 个节点：`u-boot` / `others` / `parameter tags` / `kernel` / `ubi`。
++- 原厂 U-Boot **没有 mtdparts / `nand erase.part`**，写 `others` 尾部要按绝对偏移
++  `nand erase 0x4c0000 0x40000` + `nand write`（256 KiB 槽）。
++- 原厂 `bootcmd=zxboot`；要让新内核从 `0x700000` 启动，必须先改写 U-Boot env（见 §3-B）。
++
++## 2. 刷机前：必须备份（不可省）
++
++1. 开启原厂 telnet（移动版 webFac 默认超管 `CMCCAdmin / aDm8H%MdA`；已固化则 `root / Zte521`）。
++2. 逐块备份 `mtd1..mtd11`（`u-boot`、`others`、`parameter tags`、`usercfg`、`kernel1/2`、
++   `osgi1/2`、`plugin_data` 等）与 U-Boot env（`0x280000`，128 KiB，小端 CRC32 + `key=value\0`），
++   并保存 `setmac show` 输出。备份含设备凭据与光校准，**不要公开上传**。
++3. `parameter tags` 里是 `GN28L96/GN28L97` 光校准与 MAC/SN/LOID，丢了会失去光口校准。
++
++## 3. 两条安装路径
++
++### A. 已运行 ZWRT / ImmortalWrt 的 F7005MV3（最省事）
++
++社区 F7005MV3 的 ZWRT / ImmortalWrt 构建与 FerroOS 使用**同一 5 分区布局**
++（kernel `0x700000` + ubi `0x1700000`）：
++
++1. 在该系统 LuCI/Web 或 SSH 里上传并刷入
++   `ferroos-zte-zx279133-zte_f7005mv3-sysupgrade.bin`，**不要保留配置**（`sysupgrade -n`）；
++2. 或进入其 bootweb（`192.168.9.1`）上传同一个 `.bin`，确认 → 重启。
++
++> 首次从其他发行版切到 FerroOS 时分区内容会被整体替换，请确认已备份原厂分区。
++> 若 bootweb 版本较老，可在其「设备信息」页先更新 bootweb 或直接走 sysupgrade。
++
++### B. 原厂系统：先建立 bootweb / U-Boot env 引导链
++
++以下步骤与社区已验证的 F7005MV3 免拆方案一致（`traceless/zte133-flash`、
++`vhu231/ZWRT-F7005MV3`，2026-12 实机验证），照其脚本执行即可，不要手改：
++
++1. 开 telnet → 全分区备份（§2）。
++2. 写 **bootweb** 到 `others` 尾部 `0x4C0000`（256 KiB 槽；校验本机 U-Boot 指纹后写入，
++   写入后回读校验）。
++3. 改写 **U-Boot env**（`0x280000`，128 KiB，单副本）的 `bootcmd` 为四段回退链：
++
++   ```text
++   bootweb (0x4c0000) → kernel @0x700000 (FIT) → 过渡 initramfs → 原厂 zxboot
++   ```
++
++   - 原厂 U-Boot 不支持 `||`，只能用 `;` 顺序执行；
++   - `bootm ... serve` 之前必须重新 `nand read`（`bootm` 会改写内存里的镜像）；
++   - 修改前校验原 CRC32，写完回读校验。
++4. 上电时按住 **Reset 3 秒** 进入 bootweb：电脑设 `192.168.9.2/24`，浏览器打开
++   `http://192.168.9.1`，上传 `ferroos-zte-zx279133-zte_f7005mv3-sysupgrade.bin`。
++   - bootweb 接受标准 OpenWrt `sysupgrade.bin`（CONTROL `BOARD=zte_f7005mv3` + FIT `kernel`
++     + `root` squashfs；裸 squashfs 会现场流式生成 `rootfs.ubi`），写入顺序
++     `rootfs.ubi → kernel`；
++   - 也可以先在 bootweb「内存启动」上传 `...-initramfs.itb`（不写 NAND），进入内存系统后
++     再 `ubidetach -m 4; ubiformat /dev/mtd4 -y && sysupgrade -n /tmp/sysupgrade.bin`。
++
++## 4. 刷入后验证
++
++```sh
++cat /tmp/sysinfo/board_name            # 期望 zte,f7005mv3
++cat /proc/mtd                          # 5 个节点：u-boot/others/parameter tags/kernel/ubi
++cat /etc/zwrt_version /etc/zwrt_sequence
++```
++
++- `GET /api/capabilities`：`board_id=f7005mv3`、`has_wifi=false`、`has_fttr=false`、
++  `has_pon=true`、`has_usb=true`、端口 5 个（`pon`、`lan1` 2500M、`lan2..lan4` 1000M）；
++- 光口：XG-PON O5 注册、GN28L97B DDM、OMCI、PPPoE；
++- 有线：lan1 2500M 协商（RTL8221B）、lan2..lan4 1G；
++- USB 3.0 / USB 2.0 可识别存储；
++- `zte-ota status` 显示 `ZTE ZXHN F7005MV3`（而不是 `unknown`）；
++- 一次 `sysupgrade` 保留配置升级 + 重启后业务恢复。
++
++## 5. 救砖
++
++1. **bootweb**（无需拆机）：上电按 Reset 3 秒 → `http://192.168.9.1` 重新上传 `.bin`；
++2. **TTL 串口（3.3V）+ TFTP**：U-Boot 下 `tftpboot` 加载 `-initramfs.itb` 到 RAM 启动；
++3. 编程器读写 SPI-NAND（最后手段，需先备份）。
++   `other`/bootweb 或 env 写坏时只能走 2/3。
++
++## 6. 没有 TTL 的建议
++
++- 动手前尽量准备一根 **USB-TTL（3.3V，CH340/CP2102，约 ¥10）** 作为兜底；
++- 若无 TTL：先按 §3-A 走「社区已验证的 ZWRT/ImmortalWrt F7005MV3 一键包 → 再 sysupgrade
++  切 FerroOS」路径（该一键包会自动装好 bootweb + 正确 env），并确认 bootweb 能进（Reset 3s
++  能打开 `192.168.9.1`）之后，再刷 FerroOS；
++- **不要**在 bootweb/env 尚未确认可用的情况下直接手写 NAND。
+diff --git a/docs/SUPPORTED_DEVICES.md b/docs/SUPPORTED_DEVICES.md
+index e713edc..133cdb5 100644
+--- a/docs/SUPPORTED_DEVICES.md
++++ b/docs/SUPPORTED_DEVICES.md
+@@ -1,4 +1,4 @@
+-# FerroOS 支持设备与防砖刷机矩阵（5 大 SoC 家族 · 19 款设备）
++# FerroOS 支持设备与防砖刷机矩阵（5 大 SoC 家族 · 20 款设备）
+ 
+ 本文档与 `ferro-apid` 的 `BoardCapabilities`、`zte-ota` 的 `FlashTopology` 防砖状态机以及 `configs/` 下的构建配置严格 1:1 对齐。
+ 
+@@ -8,7 +8,7 @@
+ 
+ ---
+ 
+-## 一、中兴 `ZX279133` 旗舰光猫（5 款）
++## 一、中兴 `ZX279133` 旗舰光猫（6 款）
+ 
+ | 型号 | `board_id` / Compatible | 状态 | Flash 拓扑 & `compat_version` | 日常 OTA 文件格式 | 防砖红线与说明 |
+ | --- | --- | --- | --- | --- | --- |
+@@ -17,6 +17,7 @@
+ | **G100P-17N3 (256M)** | `g100p-17n3-256m` / `zte,g100p-17n3-256m` | **🟢 正式版** | `single_ubi_no_rescue` (`1.0`) | `*-squashfs-sysupgrade.bin` | 检测到合扬 `HYF2GQ4U` SPI-NAND 时自动触发 `nand_read_only_guard` 防止掉块变砖 |
+ | **ZXHN G7715V5** | `g7715v5` / `zte,g7715v5` | **🧪 尝鲜版** | `single_ubi_no_rescue` (`1.0`) | `*-squashfs-sysupgrade.bin` | 高通 QCN9224 Wi-Fi 7 (`ath12k` + MLO，无 ZTE `zte_mru`)；256M NAND (`217 MiB` UBI) |
+ | **ZXHN F7015TV3** | `f7015tv3` / `zte,f7015tv3` | **🧪 尝鲜版** | `single_ubi_no_rescue` (`1.0`) | `*-squashfs-sysupgrade.bin` | 纯有线 2.5G 光猫（`has_wifi=false`、`has_fttr=false`、`has_usb=false`）；前端自动隐藏无线与 FTTR 菜单 |
++| **ZXHN F7005MV3** | `f7005mv3` / `zte,f7005mv3` | **🧪 尝鲜版** | `single_ubi_no_rescue` (`1.0`) | `*-squashfs-sysupgrade.bin` | 中国移动纯有线 2.5G 光猫（`has_wifi=false`、`has_fttr=false`、`has_usb=true`，USB 3.0 + USB 2.0）；16 MiB kernel @ `0x00700000` + 233 MiB UBI @ `0x01700000`；**严禁与 F7015TV3 / F7005TV3 互刷**；首次刷入见 [F7005MV3 安装指南](F7005MV3_INSTALL_ZH.md) |
+ 
+ ---
+ 
+-- 
+2.56.1
+

@@ -1,0 +1,188 @@
+From 8f7ec9fcfa84db833cc3fcfe5b3331347a7bca51 Mon Sep 17 00:00:00 2001
+From: FerroOS F7005MV3 Port <bot@example.invalid>
+Date: Thu, 31 Dec 2026 09:43:53 +0800
+Subject: [PATCH 7/9] ferro-migrate: recognise F7005MV3 and compute compat 1.0
+ from 233 MiB UBI
+
+Without this, a zte,f7005mv3 sysroot fell through to the legacy 'has any
+ubi => compat 2.0' branch, contradicting the image metadata (compat 1.0).
+- env.rs: F7005MV3_BOARDS + is_f7005mv3_board(); include in is_ferro_onu_board()
+- early.rs: detect the 0x0e900000 (233 MiB) ubi partition => compat 1.0
+- tests.rs: suite_f7005mv3_wired_only_fresh_and_idempotent (early/main phases,
+  compat_version sync, LED/PON/network defaults, idempotent second pass)
+---
+ .../zte-rs/crates/ferro-migrate/src/early.rs  | 10 +++
+ .../zte-rs/crates/ferro-migrate/src/env.rs    | 16 +++-
+ .../zte-rs/crates/ferro-migrate/src/tests.rs  | 83 +++++++++++++++++++
+ 3 files changed, 108 insertions(+), 1 deletion(-)
+
+diff --git a/package/zte/zte-rs/crates/ferro-migrate/src/early.rs b/package/zte/zte-rs/crates/ferro-migrate/src/early.rs
+index 90ba0a8..c45ad28 100644
+--- a/package/zte/zte-rs/crates/ferro-migrate/src/early.rs
++++ b/package/zte/zte-rs/crates/ferro-migrate/src/early.rs
+@@ -527,6 +527,7 @@ pub fn compute_compat_version(env: &Env) -> Option<&'static str> {
+     let mtd = env.read_to_string("/proc/mtd").unwrap_or_default();
+     let mut has_ubi_1c00 = false;
+     let mut has_ubi_0e60 = false;
++    let mut has_ubi_0e90 = false;
+     let mut has_rescue_0100 = false;
+     let mut has_any_ubi = false;
+ 
+@@ -552,6 +553,8 @@ pub fn compute_compat_version(env: &Env) -> Option<&'static str> {
+                 has_ubi_1c00 = true;
+             } else if size_hex.eq_ignore_ascii_case("0e600000") {
+                 has_ubi_0e60 = true;
++            } else if size_hex.eq_ignore_ascii_case("0e900000") {
++                has_ubi_0e90 = true;
+             }
+         } else if trimmed.ends_with("\"rescue\"") && size_hex.eq_ignore_ascii_case("01000000") {
+             has_rescue_0100 = true;
+@@ -572,6 +575,13 @@ pub fn compute_compat_version(env: &Env) -> Option<&'static str> {
+             None
+         };
+     }
++    if env.is_f7005mv3_board() {
++        return if has_ubi_0e90 && !has_rescue_0100 {
++            Some("1.0")
++        } else {
++            None
++        };
++    }
+ 
+     if has_ubi_1c00 && has_rescue_0100 {
+         Some("3.0")
+diff --git a/package/zte/zte-rs/crates/ferro-migrate/src/env.rs b/package/zte/zte-rs/crates/ferro-migrate/src/env.rs
+index b2896c5..6406e36 100644
+--- a/package/zte/zte-rs/crates/ferro-migrate/src/env.rs
++++ b/package/zte/zte-rs/crates/ferro-migrate/src/env.rs
+@@ -37,6 +37,8 @@ pub const G7715V5_BOARDS: &[&str] = &[
+ 
+ pub const F7015TV3_BOARDS: &[&str] = &["zte,f7015tv3", "zte,zxhn-f7015tv3"];
+ 
++pub const F7005MV3_BOARDS: &[&str] = &["zte,f7005mv3", "zte,zxhn-f7005mv3"];
++
+ pub const SR1010_BOARDS: &[&str] = &["zte,zx279133-sr1010", "zte,zx279133-sr1010-max"];
+ 
+ pub const BPI_R4_BOARDS: &[&str] = &[
+@@ -257,11 +259,23 @@ impl Env {
+             .any(|c| F7015TV3_BOARDS.contains(&c.as_str()))
+     }
+ 
+-    /// True on any supported FerroOS ZTE ONU board (G100 ZX279133 family, G7715V5, F7015TV3, or G7615/G7615A ZX279132).
++    pub fn is_f7005mv3_board(&self) -> bool {
++        let board = self.board_name();
++        if F7005MV3_BOARDS.contains(&board.as_str()) {
++            return true;
++        }
++        self.dt_compatibles()
++            .iter()
++            .any(|c| F7005MV3_BOARDS.contains(&c.as_str()))
++    }
++
++    /// True on any supported FerroOS ZTE ONU board (G100 ZX279133 family, G7715V5,
++    /// F7015TV3, F7005MV3, or G7615/G7615A ZX279132).
+     pub fn is_ferro_onu_board(&self) -> bool {
+         self.is_g100_board()
+             || self.is_g7715v5()
+             || self.is_f7015tv3_board()
++            || self.is_f7005mv3_board()
+             || self.is_zx279132_board()
+     }
+ 
+diff --git a/package/zte/zte-rs/crates/ferro-migrate/src/tests.rs b/package/zte/zte-rs/crates/ferro-migrate/src/tests.rs
+index e4a7eb5..82dc75f 100644
+--- a/package/zte/zte-rs/crates/ferro-migrate/src/tests.rs
++++ b/package/zte/zte-rs/crates/ferro-migrate/src/tests.rs
+@@ -1683,6 +1683,89 @@ mtd4: 0e600000 00020000 \"ubi\"
+     assert!(!root.join("/etc/config/wireless").exists());
+ }
+ 
++#[test]
++fn suite_f7005mv3_wired_only_fresh_and_idempotent() {
++    const MTD_F7005MV3_233M: &str = "\
++dev:    size   erasesize  name
++mtd0: 00300000 00020000 \"u-boot\"
++mtd1: 00200000 00020000 \"others\"
++mtd2: 00200000 00020000 \"parameter tags\"
++mtd3: 01000000 00020000 \"kernel\"
++mtd4: 0e900000 00020000 \"ubi\"
++";
++    let root = TestRoot::new("f7005mv3-wired-only");
++    root.setup_board("zte,f7005mv3", MTD_F7005MV3_233M, 482_752, 0, "6.1.1");
++    root.setup_fresh_base_configs();
++    root.add_init_service("zram", 15, true);
++    root.add_init_service("zx279133-wan-ports", 19, false);
++    root.add_init_service("uhttpd", 50, true);
++    root.add_init_service("rpcd", 12, true);
++    root.add_init_service("swanctl", 90, true);
++    // Wired-only F7005MV3: PON DT node present, blue:lan1..4 LEDs present,
++    // ZERO wireless UCI, ZERO ieee80211 PHY, ZERO mt7996e module, ZERO FTTR DT.
++    root.mkdir("/proc/device-tree/soc/ethernet@19000000/pon");
++    for idx in 1..=4 {
++        root.mkdir(&format!("/sys/class/leds/blue:lan{idx}"));
++    }
++    root.setup_factory_mac("a4:12:34:56:78:9a");
++
++    // 1. preinit_mru is a clean no-op on wired-only F7005MV3
++    assert!(!preinit_mru(root.path()).unwrap());
++
++    // 2. Phase::Early: consolidates PON, sets DUID-LL from factory MAC and MUST
++    //    sync compat_version=1.0 from the 233 MiB (0x0e900000) UBI layout —
++    //    never the legacy has-any-ubi => 2.0 fallback.
++    let early_rep = run_phase(root.path(), Phase::Early).unwrap();
++    assert_eq!(early_rep.end_schema, 2);
++    assert!(early_rep.warnings.is_empty(), "{:?}", early_rep.warnings);
++    assert_eq!(
++        root.uci("system").get("@system[0]", "compat_version"),
++        Some("1.0")
++    );
++    assert_eq!(
++        root.uci("network").get("globals", "dhcp_default_duid"),
++        Some("00030001a4123456789a")
++    );
++
++    // 3. Phase::Main: reaches CURRENT_SCHEMA with zero errors/warnings and zero wireless files
++    let main_rep = run_phase(root.path(), Phase::Main).unwrap();
++    assert_eq!(main_rep.end_schema, CURRENT_SCHEMA);
++    assert!(main_rep.warnings.is_empty(), "{:?}", main_rep.warnings);
++    assert!(!root.join("/etc/config/wireless").exists());
++    assert!(!root.join("/etc/modules.d/mt7996e").exists());
++
++    let net = root.uci("network");
++    assert_eq!(net.get("lan", "ipaddr"), Some("192.168.1.1"));
++    assert_eq!(net.get("zx201_conduit", "device"), None);
++
++    let sys = root.uci("system");
++    assert_eq!(sys.get("@system[0]", "compat_version"), Some("1.0"));
++    assert_eq!(sys.get("@system[0]", "timezone"), Some("CST-8"));
++    assert_eq!(sys.get("led_lan1", "sysfs"), Some("blue:lan1"));
++    assert_eq!(sys.get("led_lan4", "sysfs"), Some("blue:lan4"));
++
++    let fw = root.uci("firewall");
++    assert_eq!(fw.get("@defaults[0]", "flow_offloading"), Some("1"));
++    assert_eq!(fw.get("@defaults[0]", "flow_offloading_hw"), Some("1"));
++    assert_eq!(fw.get("@defaults[0]", "fullcone"), Some("2"));
++
++    let cf = root.uci("cpufreq");
++    assert_eq!(cf.get("@cpufreq[0]", "governor"), Some("performance"));
++    assert_eq!(cf.get("@cpufreq[0]", "maxfreq"), Some("1200000"));
++
++    let st = status(root.path()).unwrap();
++    assert!(st.up_to_date);
++    assert_eq!(st.board, "zte,f7005mv3");
++    assert!(!st.is_g100);
++
++    // 4. Pass 2 is 100% idempotent with zero crashes
++    let pass2 = run_phase(root.path(), Phase::Main).unwrap();
++    assert_eq!(pass2.start_schema, CURRENT_SCHEMA);
++    assert_eq!(pass2.end_schema, CURRENT_SCHEMA);
++    assert!(pass2.warnings.is_empty(), "{:?}", pass2.warnings);
++    assert!(!root.join("/etc/config/wireless").exists());
++}
++
+ #[test]
+ fn bpi_r4_migration_preserves_1800mhz_cpu_skips_zte_guards_and_keeps_ferro_dir() {
+     let root = TestRoot::new("bpi-r4-clean");
+-- 
+2.56.1
+

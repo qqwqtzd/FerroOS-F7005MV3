@@ -1,0 +1,60 @@
+From cd9e608db0b99ccc6c151f589e1de4369b05f93a Mon Sep 17 00:00:00 2001
+From: FerroOS F7005MV3 Port <bot@example.invalid>
+Date: Thu, 31 Dec 2026 09:20:37 +0800
+Subject: [PATCH 3/9] ci: add zte-f7005mv3 target to the multi-platform build
+ matrix
+
+Add the zte-f7005mv3 CATALOG entry (in-tree-zte, profile zte_f7005mv3,
+defconfig configs/ferroos-f7005mv3.defconfig), include it in the 'zte'
+preset and in the workflow_dispatch targets description.
+---
+ .github/workflows/build-matrix.yml | 19 +++++++++++++++++--
+ 1 file changed, 17 insertions(+), 2 deletions(-)
+
+diff --git a/.github/workflows/build-matrix.yml b/.github/workflows/build-matrix.yml
+index 975d604..9e07ca6 100644
+--- a/.github/workflows/build-matrix.yml
++++ b/.github/workflows/build-matrix.yml
+@@ -11,7 +11,7 @@ on:
+         description: >-
+           Comma-separated targets or presets: all, routers, x86, filogic, rockchip, zte, taurus,
+           or individual IDs (x86_64, bpi-r4, gl-mt6000, redmi-ax6000, zenwifi-bt8, gl-mt3600be,
+-          nanopi-r6s, nanopi-r5s, zte-g100, zte-g7715v5, zte-f7015tv3, zte-g7615-132,
++          nanopi-r6s, nanopi-r5s, zte-g100, zte-g7715v5, zte-f7015tv3, zte-f7005mv3, zte-g7615-132,
+           taurus-tyfza1, taurus-pt1500, taurus-pt1570, taurus-tyfca1)
+         type: string
+         required: true
+@@ -278,6 +278,21 @@ jobs:
+                   "max_size_mb": 64,
+                   "needs_wed_overlay": False,
+               },
++              "zte-f7005mv3": {
++                  "id": "zte-f7005mv3",
++                  "name": "ZTE ZXHN F7005MV3 (ZX279133 2.5G Wired + USB)",
++                  "family": "zte",
++                  "category_dir": "zte",
++                  "build_mode": "in-tree-zte",
++                  "openwrt_target": "zte",
++                  "openwrt_subtarget": "zx279133",
++                  "profile": "zte_f7005mv3",
++                  "defconfig": "configs/ferroos-f7005mv3.defconfig",
++                  "rust_target": "aarch64-unknown-linux-musl",
++                  "artifact_patterns": ["*f7005mv3*-sysupgrade.bin", "*f7005mv3*.manifest"],
++                  "max_size_mb": 64,
++                  "needs_wed_overlay": False,
++              },
+               "zte-g7615-132": {
+                   "id": "zte-g7615-132",
+                   "name": "ZTE ZXHN G7615 / G7615A (ZX279132 Syzygy Dual-UBI)",
+@@ -362,7 +377,7 @@ jobs:
+               "x86": ["x86_64"],
+               "filogic": ["bpi-r4", "gl-mt6000", "redmi-ax6000", "zenwifi-bt8", "gl-mt3600be"],
+               "rockchip": ["nanopi-r6s", "nanopi-r5s"],
+-              "zte": ["zte-g100", "zte-g7715v5", "zte-f7015tv3", "zte-g7615-132"],
++              "zte": ["zte-g100", "zte-g7715v5", "zte-f7015tv3", "zte-f7005mv3", "zte-g7615-132"],
+               "taurus": ["taurus-tyfza1", "taurus-pt1500", "taurus-pt1570", "taurus-tyfca1"],
+           }
+ 
+-- 
+2.56.1
+

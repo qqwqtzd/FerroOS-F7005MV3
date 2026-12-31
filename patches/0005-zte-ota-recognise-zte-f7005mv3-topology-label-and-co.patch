@@ -1,0 +1,191 @@
+From de8518f6f965bec0d0c604b32f77db7f212710e6 Mon Sep 17 00:00:00 2001
+From: FerroOS F7005MV3 Port <bot@example.invalid>
+Date: Thu, 31 Dec 2026 09:43:53 +0800
+Subject: [PATCH 5/9] zte-ota: recognise zte,f7005mv3 topology, label and
+ compat invariant
+
+- normalize_board(): accept zte_f7005mv3 / zte,zxhn-f7005mv3 / zte_zxhn-f7005mv3
+- board_display_label(): 'ZTE ZXHN F7005MV3'
+- flash-layout detection: kernel offset 0x00700000 + ubi offset 0x01700000 +
+  ubi size 0x0e900000 (233 MiB) => compat 1.0 SingleUbiNoRescue
+- unit test: matching sysupgrade passes; F7015TV3 (230 MiB) / F7005TV3 (216 MiB)
+  siblings, compat 2.0 and transit .itb images are rejected; the F7015TV3 layout
+  must not satisfy an F7005MV3 board
+---
+ .../zte/zte-rs/crates/zte-ota/src/board.rs    | 139 ++++++++++++++++++
+ 1 file changed, 139 insertions(+)
+
+diff --git a/package/zte/zte-rs/crates/zte-ota/src/board.rs b/package/zte/zte-rs/crates/zte-ota/src/board.rs
+index bdaac1b..4ea57a0 100644
+--- a/package/zte/zte-rs/crates/zte-ota/src/board.rs
++++ b/package/zte/zte-rs/crates/zte-ota/src/board.rs
+@@ -405,6 +405,9 @@ pub fn normalize_board(raw: &str) -> String {
+         "zte_f7015tv3" | "zte,zxhn-f7015tv3" | "zte_zxhn-f7015tv3" => {
+             "zte,f7015tv3".to_string()
+         }
++        "zte_f7005mv3" | "zte,zxhn-f7005mv3" | "zte_zxhn-f7005mv3" => {
++            "zte,f7005mv3".to_string()
++        }
+         "zte_f7715tv3" => "zte,f7715tv3".to_string(),
+         // Preserve Syzygy brick-prevention guard: NEVER normalize zte,g7615-cmcc or zte,hx5-fm1pro.
+         "zte,g7615" | "zte_g7615" | "zte,g7615-cu" | "zte_g7615-cu" | "zte,g7615-ct"
+@@ -537,6 +540,7 @@ pub fn board_display_label(board: &str) -> &'static str {
+         "zte,g100p-17n6" => "ZTE G100P-17N6",
+         "zte,g7715v5" => "ZTE ZXHN G7715V5 (256M)",
+         "zte,f7015tv3" => "ZTE ZXHN F7015TV3",
++        "zte,f7005mv3" => "ZTE ZXHN F7005MV3",
+         "zte,f7715tv3" => "ZTE F7715TV3 (256M)",
+         "zte,g7615" => "ZTE ZXHN G7615 (ZX279132)",
+         "zte,g7615a" => "ZTE ZXHN G7615A (ZX279132)",
+@@ -1345,6 +1349,23 @@ fn infer_compat_version_inner(
+                 )
+             }
+         }
++        "zte,f7005mv3" => {
++            let offsets_ok = match (koff, uoff) {
++                (Some(ko), Some(uo)) => ko == 0x0070_0000 && uo == 0x0170_0000,
++                _ => true,
++            };
++            if rescue.is_none() && valid_g100_peb && offsets_ok && u.size == 0x0e90_0000 {
++                (
++                    Some("1.0".to_string()),
++                    "256 MiB SPI-NAND / 233 MiB UBI layout (compat 1.0)".to_string(),
++                )
++            } else {
++                (
++                    None,
++                    format!("Unsupported F7005MV3 256M UBI layout (ubi=0x{:08x})", u.size),
++                )
++            }
++        }
+         "zte,f7715tv3" => {
+             if rescue.is_none() && u.size == 0x0d50_0000 {
+                 (
+@@ -2126,6 +2147,124 @@ mod tests {
+         let _ = fs::remove_dir_all(&root);
+     }
+ 
++    #[test]
++    fn detects_f7005mv3_233m_ubi_compat_1_0_and_enforces_cross_board_invariant() {
++        assert_eq!(normalize_board("zte,zxhn-f7005mv3"), "zte,f7005mv3");
++        assert_eq!(normalize_board("ZTE_F7005MV3"), "zte,f7005mv3");
++        assert_eq!(board_display_label("zte,f7005mv3"), "ZTE ZXHN F7005MV3");
++
++        let root = temp_root("f7005mv3-233m");
++        fs::write(
++            root.join("proc/device-tree/compatible"),
++            b"zte,zxhn-f7005mv3\0zte,zx279133\0",
++        )
++        .unwrap();
++        fs::write(
++            root.join("proc/mtd"),
++            "dev:    size   erasesize  name\n\
++             mtd0: 00300000 00020000 \"u-boot\"\n\
++             mtd1: 00200000 00020000 \"others\"\n\
++             mtd2: 00200000 00020000 \"parameter tags\"\n\
++             mtd3: 01000000 00020000 \"kernel\"\n\
++             mtd4: 0e900000 00020000 \"ubi\"\n",
++        )
++        .unwrap();
++        fs::create_dir_all(root.join("sys/class/mtd/mtd3")).unwrap();
++        fs::create_dir_all(root.join("sys/class/mtd/mtd4")).unwrap();
++        fs::write(
++            root.join("sys/class/mtd/mtd3/offset"),
++            format!("{}\n", 0x0070_0000u64),
++        )
++        .unwrap();
++        fs::write(
++            root.join("sys/class/mtd/mtd4/offset"),
++            format!("{}\n", 0x0170_0000u64),
++        )
++        .unwrap();
++        fs::write(
++            root.join("proc/meminfo"),
++            "MemTotal:        482752 kB\nMemFree:         350000 kB\nMemAvailable:    420000 kB\n",
++        )
++        .unwrap();
++
++        let dev = detect_device(Some(&root));
++        assert_eq!(dev.board, "zte,f7005mv3");
++        assert_eq!(dev.board_label, "ZTE ZXHN F7005MV3");
++        assert_eq!(dev.compat_version.as_deref(), Some("1.0"));
++        assert_eq!(dev.flash_topology, FlashTopology::SingleUbiNoRescue);
++        assert!(dev.layout_description.contains("233 MiB UBI"));
++
++        // Matching board + compat 1.0 + sysupgrade.bin passes
++        let inv = validate_compat_invariant(
++            &dev,
++            "zte,f7005mv3",
++            "1.0",
++            "ferroos-zte_f7005mv3-sysupgrade.bin",
++        )
++        .expect("matching F7005MV3 sysupgrade must pass");
++        assert_eq!(inv.board, "zte,f7005mv3");
++        assert_eq!(inv.compat_version, "1.0");
++        assert!(!inv.supports_automatic_slot_rollback);
++
++        // Sibling boards share most parts but are NOT cross-flashable:
++        // F7015TV3 (230 MiB UBI), F7005TV3 (216 MiB UBI) and compat 2.0 must fail.
++        assert!(validate_compat_invariant(
++            &dev,
++            "zte,f7015tv3",
++            "1.0",
++            "ferroos-zte_f7015tv3-sysupgrade.bin"
++        )
++        .is_err());
++        assert!(validate_compat_invariant(
++            &dev,
++            "zte,f7005tv3",
++            "1.0",
++            "ferroos-zte_f7005tv3-sysupgrade.bin"
++        )
++        .is_err());
++        assert!(validate_compat_invariant(
++            &dev,
++            "zte,f7005mv3",
++            "2.0",
++            "ferroos-zte_f7005mv3-sysupgrade.bin"
++        )
++        .is_err());
++        assert!(validate_compat_invariant(
++            &dev,
++            "zte,f7005mv3",
++            "1.0",
++            "ferroos-zte_f7005mv3-transit.itb"
++        )
++        .is_err());
++
++        // F7015TV3's 230 MiB layout (0x0e600000 / 0x00900000) must NOT satisfy F7005MV3.
++        fs::write(
++            root.join("proc/mtd"),
++            "dev:    size   erasesize  name\n\
++             mtd0: 00300000 00020000 \"u-boot\"\n\
++             mtd1: 00200000 00020000 \"others\"\n\
++             mtd2: 00400000 00020000 \"parameter tags\"\n\
++             mtd3: 01000000 00020000 \"kernel\"\n\
++             mtd4: 0e600000 00020000 \"ubi\"\n",
++        )
++        .unwrap();
++        fs::write(
++            root.join("sys/class/mtd/mtd3/offset"),
++            format!("{}\n", 0x0090_0000u64),
++        )
++        .unwrap();
++        fs::write(
++            root.join("sys/class/mtd/mtd4/offset"),
++            format!("{}\n", 0x0190_0000u64),
++        )
++        .unwrap();
++        let dev_f7015_layout = detect_device(Some(&root));
++        assert_eq!(dev_f7015_layout.compat_version, None);
++        assert_eq!(dev_f7015_layout.flash_topology, FlashTopology::Unsupported);
++
++        let _ = fs::remove_dir_all(&root);
++    }
++
+     #[test]
+     fn detects_bpi_r4_without_proc_mtd_and_validates_fit_sysupgrade_invariants() {
+         let root = temp_root("bpi-r4-fit");
+-- 
+2.56.1
+

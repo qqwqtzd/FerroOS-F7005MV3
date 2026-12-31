@@ -1,0 +1,45 @@
+From c904a29940d5d5100cddcd3f8f4238b95ae4ebd3 Mon Sep 17 00:00:00 2001
+From: FerroOS F7005MV3 Port <bot@example.invalid>
+Date: Thu, 31 Dec 2026 09:43:54 +0800
+Subject: [PATCH 8/9] multi-board: register zte,f7005mv3 in the OTA manifest
+ generator
+
+Add a community BoardSpec (single_ubi_no_rescue, sysupgrade_bin, compat 1.0)
+and the zte_f7005mv3 / zte,zxhn-f7005mv3 alias entries so multi-board OTA
+manifests can include F7005MV3 images.
+---
+ tools/multi-board/gen-multi-ota-manifest.py | 11 +++++++++++
+ 1 file changed, 11 insertions(+)
+
+diff --git a/tools/multi-board/gen-multi-ota-manifest.py b/tools/multi-board/gen-multi-ota-manifest.py
+index 1e30082..30796b2 100755
+--- a/tools/multi-board/gen-multi-ota-manifest.py
++++ b/tools/multi-board/gen-multi-ota-manifest.py
+@@ -138,6 +138,15 @@ BOARD_REGISTRY: dict[str, BoardSpec] = {
+         allowed_compat=("1.0",),
+         support_tier="community",
+     ),
++    "zte,f7005mv3": BoardSpec(
++        board="zte,f7005mv3",
++        platform="zte_zx279133",
++        flash_topology="single_ubi_no_rescue",
++        image_format="sysupgrade_bin",
++        arch="aarch64",
++        allowed_compat=("1.0",),
++        support_tier="community",
++    ),
+     "zte,f7715tv3": BoardSpec(
+         board="zte,f7715tv3",
+         platform="zte_zx279133",
+@@ -444,6 +453,8 @@ BOARD_ALIASES: dict[str, str] = {
+     "zte,zx279133-g7715v5": "zte,g7715v5",
+     "zte_f7015tv3": "zte,f7015tv3",
+     "zte,zxhn-f7015tv3": "zte,f7015tv3",
++    "zte_f7005mv3": "zte,f7005mv3",
++    "zte,zxhn-f7005mv3": "zte,f7005mv3",
+     "zte_f7715tv3": "zte,f7715tv3",
+     "zte_g7615v2": "zte,g7615v2",
+     "zte_g7615av5": "zte,g7615av5",
+-- 
+2.56.1
+
