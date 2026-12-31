@@ -1,18 +1,18 @@
-From 524cda58fdc79cef494585867a55ee5df0090cb6 Mon Sep 17 00:00:00 2001
+From dee8704ce6bb7084f29202a61c5c278a5be21cd1 Mon Sep 17 00:00:00 2001
 From: qqwqtzd <4132061+qqwqtzd@users.noreply.github.com>
 Date: Fri, 1 Jan 2027 02:20:11 +0800
-Subject: [PATCH 17/17] fix(zte-upgrade): rebuild F7005MV3 UBI partition with
- static rootfs on sysupgrade
+Subject: [PATCH] fix(zte-upgrade): rebuild F7005MV3 UBI partition with static
+ rootfs on sysupgrade
 
 ---
- .../zte/base-files/lib/upgrade/platform.sh    | 139 ++++++++++++++++++
- 1 file changed, 139 insertions(+)
+ .../zte/base-files/lib/upgrade/platform.sh    | 141 ++++++++++++++++++
+ 1 file changed, 141 insertions(+)
 
 diff --git a/target/linux/zte/base-files/lib/upgrade/platform.sh b/target/linux/zte/base-files/lib/upgrade/platform.sh
-index 371214a5..01a06714 100644
+index 371214a5..d7c3edae 100644
 --- a/target/linux/zte/base-files/lib/upgrade/platform.sh
 +++ b/target/linux/zte/base-files/lib/upgrade/platform.sh
-@@ -1195,6 +1195,140 @@ platform_pre_upgrade() {
+@@ -1195,6 +1195,142 @@ platform_pre_upgrade() {
  	esac
  }
  
@@ -110,6 +110,8 @@ index 371214a5..01a06714 100644
 +		v "failed to attach ubi mtd${umtd}"
 +		return 1
 +	fi
++	# Drop stale volume device nodes from the previous UBI instance.
++	rm -f "/dev/${ubidev}_"*
 +	if ! ubimkvol "/dev/$ubidev" -N rootfs -s "$((rsz))" -t static; then
 +		rm -f "$ktmp"
 +		v "failed to create static rootfs UBI volume"
@@ -153,7 +155,7 @@ index 371214a5..01a06714 100644
  platform_do_upgrade() {
  	local k1 k ubi rfs rdata
  	case "$(zte_board_name)" in
-@@ -1253,6 +1387,11 @@ platform_do_upgrade() {
+@@ -1253,6 +1389,11 @@ platform_do_upgrade() {
  						v "ZTE Syzygy single-UBI firmware flash failed"
  						return 1
  					}
