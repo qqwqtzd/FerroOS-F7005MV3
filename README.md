@@ -55,21 +55,26 @@ PLAN.md                      可行性研究 / 缺口清单 / 刷机路线 / OTA
    + `SHA256SUMS.txt` + `build-meta.json` + `f7005mv3-patches-*.tar.gz`，
    发布 Release `f7005mv3-<上游 tag>`（如 `f7005mv3-v6.3.1`）。
 
-## 使用（推到你自己的 GitHub 仓库）
+## 使用
+
+本仓库已建在 <https://github.com/qqwqtzd/FerroOS-F7005MV3>：
+
+- `main` 上已推送补丁栈提交（`patches/`、`README.md`、`PLAN.md`、`scripts/`）；
+- workflow 提交（`.github/workflows/sync-and-build.yml`）需要 gh token 具备 `workflow`
+  scope 才能推送：`gh auth refresh -h github.com -s workflow`（设备码授权）后
+  `git push origin main`；
+- 第一次跑：Actions → **Sync upstream FerroOS & build ZTE F7005MV3** → Run workflow：
+  - `upstream_tag=v6.3.1`、`skip_build=true`：只验证补丁能否干净套上；
+  - 再 `skip_build=false` 跑真编译（冷编约 1–2h，runner 时限 420 分钟）；
+- 默认 `GITHUB_TOKEN` 的 `contents: write` 即可发 Release，无需额外 secret；
+- 定时任务每 6 小时追最新 stable release；本仓库已有 `f7005mv3-<tag>` release 则跳过
+  （`force=true` 强制重编）。
+
+本地验证补丁（不需要 GitHub）：
 
 ```bash
-cd FerroOS-F7005MV3
-git init && git add -A && git commit -m "F7005MV3 patch stack (Phase 1)"
-git remote add origin git@github.com:<you>/FerroOS-F7005MV3.git
-git push -u origin main
+sh scripts/validate-patches.sh v6.3.1
 ```
-
-- 仓库 Settings → Actions → General：允许 Actions 运行（默认 `GITHUB_TOKEN` 有
-  `contents: write` 即可发 Release，无需额外 secret）。
-- Actions → **Sync upstream FerroOS & build ZTE F7005MV3** → Run workflow：
-  - 第一次建议 `upstream_tag=v6.3.1`、`skip_build=true`：只验证补丁能否干净套上。
-  - 然后 `skip_build=false` 跑真编译（冷编约 1–2h，runner 时限 420 分钟）。
-- 定时任务会在上游发新 release 后自动跟随；一次 cron 只追最新 stable，不补旧版本。
 
 本地验证补丁（不需要 GitHub）：
 
