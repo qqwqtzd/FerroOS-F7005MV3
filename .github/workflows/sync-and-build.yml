@@ -127,6 +127,31 @@ jobs:
         if: steps.resolve.outputs.skip != 'true' && inputs.skip_build == true
         run: echo "skip_build=true - patch stack applies cleanly; firmware build skipped."
 
+      - name: Configure self-hosted OTA trust root (optional)
+        if: steps.resolve.outputs.skip != 'true' && inputs.skip_build != true && vars.OTA_ENABLED == 'true'
+        working-directory: upstream
+        run: |
+          set -euo pipefail
+          pub="$GITHUB_WORKSPACE/ota/release-current.pub"
+          if [ ! -s "$pub" ]; then
+            echo "::error::vars.OTA_ENABLED=true but ota/release-current.pub is missing"; exit 1
+          fi
+          cp "$pub" package/zte/zte-core/files/usr/share/zte-ota/keys/release-current.pub
+          url="https://github.com/${GITHUB_REPOSITORY}/releases/download/ota/latest.json"
+          python3 - "$url" <<'PY'
+          import sys
+          from pathlib import Path
+          url = sys.argv[1]
+          p = Path("package/zte/zte-rs/crates/zte-ota/src/config.rs")
+          s = p.read_text(encoding="utf-8")
+          old = '"https://heroicus.github.io/ZWRT-G100S-17N3/ota/latest.json"'
+          if old not in s:
+              raise SystemExit("DEFAULT_MANIFEST_URL literal not found in zte-ota/src/config.rs")
+          p.write_text(s.replace(old, '"' + url + '"', 1), encoding="utf-8")
+          print("DEFAULT_MANIFEST_URL ->", url)
+          PY
+          echo "Self-hosted OTA trust root installed (ota/release-current.pub + rolling release 'ota')."
+
       - name: Maximize runner disk space
         if: steps.resolve.outputs.skip != 'true' && inputs.skip_build != true
         run: |
@@ -221,6 +246,7 @@ jobs:
         env:
           UPSTREAM_TAG: ${{ steps.resolve.outputs.tag }}
           BUILD_ID: ${{ github.sha }}
+          OTA_ENABLED: ${{ vars.OTA_ENABLED }}
         run: |
           set -euo pipefail
           stage="$RUNNER_TEMP/stage"
@@ -253,15 +279,56 @@ jobs:
           (stage / "SHA256SUMS.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
           print("\n".join(lines))
           PY
+          if [ "${OTA_ENABLED:-false}" = "true" ]; then
+            ota_note="- OTA: **self-hosted GitHub Releases channel enabled** — this image trusts \`ota/release-current.pub\` and \`zte-ota\` defaults to \`https://github.com/${GITHUB_REPOSITORY}/releases/download/ota/latest.json\` (signed manifest in the rolling \`ota\` release)."
+          else
+            ota_note="- OTA: disabled (image embeds the upstream release key). Upgrade manually via the Web UI or \`sysupgrade\`."
+          fi
           cat > "$RUNNER_TEMP/notes.md" <<EOF
           Community port of [FerroOS ${UPSTREAM_TAG}](https://github.com/${UPSTREAM_REPO}/releases/tag/${UPSTREAM_TAG}) for the **ZTE ZXHN F7005MV3** (ZX279133, wired-only 2.5G + 3×1G, USB 3.0 + USB 2.0).
 
           - Built from upstream tag \`${UPSTREAM_TAG}\` + this repository's \`patches/\` (see \`f7005mv3-patches-*.tar.gz\`).
           - Build ID: \`${BUILD_ID}\`
           - **Status: community preview — flash at your own risk.** Back up every factory partition first (see README / PLAN.md).
-          - OTA: disabled by default (the image embeds the upstream release key). Upgrade manually via the Web UI or \`sysupgrade\`; see README for the self-hosted GitHub Releases OTA option.
+          ${ota_note}
           EOF
           ls -lh "$stage"
+
+      - name: Sign self-hosted OTA manifest (optional)
+        if: steps.resolve.outputs.skip != 'true' && inputs.skip_build != true && vars.OTA_ENABLED == 'true'
+        working-directory: upstream
+        env:
+          UPSTREAM_TAG: ${{ steps.resolve.outputs.tag }}
+          BUILD_ID: ${{ github.sha }}
+          OTA_SECRET_KEY: ${{ secrets.OTA_USIGN_SECRET }}
+        run: |
+          set -euo pipefail
+          if [ -z "${OTA_SECRET_KEY:-}" ]; then
+            echo "::error::vars.OTA_ENABLED=true but secrets.OTA_USIGN_SECRET is empty"; exit 1
+          fi
+          umask 077
+          printf '%s' "$OTA_SECRET_KEY" > "$RUNNER_TEMP/ota.secret"
+          ver="${UPSTREAM_TAG#v}"; ver_core="${ver%%-*}"
+          IFS=. read -r major minor patch <<< "$ver_core"
+          seq=$(( major * 100 + minor * 10 + patch ))
+          mkdir -p "$RUNNER_TEMP/ota"
+          python3 -B tools/multi-board/gen-multi-ota-manifest.py \
+            --release-dir "$RUNNER_TEMP/stage" \
+            --tag "$UPSTREAM_TAG" \
+            --channel stable \
+            --build-id "$BUILD_ID" \
+            --sequence "$seq" \
+            --base-url "https://github.com/${GITHUB_REPOSITORY}/releases/download/ota" \
+            --notes-file "$RUNNER_TEMP/notes.md" \
+            --public "$GITHUB_WORKSPACE/ota/release-current.pub" \
+            --secret "$RUNNER_TEMP/ota.secret" \
+            --backend pynacl \
+            --output "$RUNNER_TEMP/ota/latest.json"
+          rm -f "$RUNNER_TEMP/ota.secret"
+          python3 -B tools/multi-board/gen-multi-ota-manifest.py \
+            --verify "$RUNNER_TEMP/ota/latest.json" \
+            --public "$GITHUB_WORKSPACE/ota/release-current.pub"
+          ls -l "$RUNNER_TEMP/ota"
 
       - name: Publish GitHub Release
         if: steps.resolve.outputs.skip != 'true' && inputs.skip_build != true
@@ -271,8 +338,28 @@ jobs:
           RELEASE_TAG: ${{ steps.resolve.outputs.release_tag }}
         run: |
           set -euo pipefail
-          gh release create "$RELEASE_TAG" "$RUNNER_TEMP"/stage/* \
-            --repo "$GITHUB_REPOSITORY" \
-            --title "FerroOS ${UPSTREAM_TAG} for ZTE ZXHN F7005MV3" \
-            --notes-file "$RUNNER_TEMP/notes.md"
+          if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" "$RUNNER_TEMP"/stage/* --clobber --repo "$GITHUB_REPOSITORY"
+          else
+            gh release create "$RELEASE_TAG" "$RUNNER_TEMP"/stage/* \
+              --repo "$GITHUB_REPOSITORY" \
+              --title "FerroOS ${UPSTREAM_TAG} for ZTE ZXHN F7005MV3" \
+              --notes-file "$RUNNER_TEMP/notes.md"
+          fi
           echo "Published release ${RELEASE_TAG}: ${{ github.server_url }}/${{ github.repository }}/releases/tag/${RELEASE_TAG}"
+
+      - name: Publish rolling OTA channel (optional)
+        if: steps.resolve.outputs.skip != 'true' && inputs.skip_build != true && vars.OTA_ENABLED == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if ! gh release view ota --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release create ota --repo "$GITHUB_REPOSITORY" \
+              --title "ZTE F7005MV3 OTA channel (stable)" \
+              --notes "Rolling OTA channel for FerroOS on ZTE ZXHN F7005MV3. CI overwrites latest.json, latest.json.sig and the firmware .bin on every upstream release. Do not delete."
+          fi
+          gh release upload ota --repo "$GITHUB_REPOSITORY" --clobber \
+            "$RUNNER_TEMP/ota/latest.json" "$RUNNER_TEMP/ota/latest.json.sig" \
+            "$RUNNER_TEMP/stage/ferroos-zte-zx279133-zte_f7005mv3-sysupgrade.bin"
+          echo "OTA channel updated: ${{ github.server_url }}/${{ github.repository }}/releases/tag/ota"

@@ -91,30 +91,46 @@ sh scripts/validate-patches.sh v6.3.1
 | `*.manifest`、`SHA256SUMS.txt`、`build-meta.json` | 校验与溯源（含上游 tag、build id） |
 | `f7005mv3-patches-vX.Y.Z.tar.gz` | 本次构建所用补丁快照 |
 
-## OTA：GitHub Releases 能不能当通道？
+## OTA：GitHub Releases 通道（已接入，由 `vars.OTA_ENABLED` 控制）
 
-**能，而且正是上游自己在用的模式**（官方 `ota/latest.json` 在 GitHub Pages，
-`boards[*].url` 指向 GitHub Releases 资产）。想让 F7005MV3 走 OTA，需要：
+`zte-ota` 官方就支持这种模式（官方清单在 GitHub Pages、固件资产在 GitHub Releases）。
+本仓库 workflow 已内置**可选的自有 OTA 通道**：
 
-1. **换签名根**：`zte-ota` 用镜像内嵌的 `/rom/usr/share/zte-ota/keys/release-current.pub`
-   对 `{manifest}.sig` 做 usign 验签；上游公钥签不了我们的清单。需生成自己的 usign
-   密钥对，公钥打进镜像（构建期替换该文件），私钥只放 GitHub Secrets / 离线。
-2. **托管清单**：把 `latest.json` + `latest.json.sig` 放到一个固定的滚动 release
-   （如 tag `ota`）里，清单 URL 即
-   `https://github.com/<you>/<repo>/releases/download/ota/latest.json`
-   （`zte-ota` 会自动去取 `.../latest.json.sig`；HTTPS 校验无域名白名单，curl 跟随
-   302 到 `objects.githubusercontent.com` 没问题）。
-3. **清单字段对齐**：`release_sequence` 必须大于设备 `/rom/etc/zwrt_sequence`
-   （上游规则 `major*100+minor*10+patch`，6.3.1 → 631）；`build_id` 必须等于镜像里
-   `/rom/etc/zwrt_build`（我们用 `ZWRT_BUILD_ID=${{ github.sha }}` 写入）；
-   `boards["zte,f7005mv3"].compat_version = "1.0"`。
-4. **设备端指向我们的清单**：改 `zte-ota/src/config.rs` 的 `DEFAULT_MANIFEST_URL`
-   （补丁），或出厂 UCI `/etc/config/zte_ota` 写 `custom_manifest_url` + `mirror_mode 'custom'`。
+| 组件 | 位置 |
+| --- | --- |
+| 公钥（打进镜像） | `ota/release-current.pub`（指纹 `14c87e468acc0f5f`） |
+| 私钥 | GitHub Actions secret `OTA_USIGN_SECRET`（不在仓库里） |
+| 开关 | 仓库 variable `OTA_ENABLED`（本仓库已设 `true`） |
+| 滚动清单 release `ota` | `https://github.com/qqwqtzd/FerroOS-F7005MV3/releases/download/ota/latest.json` + `latest.json.sig` + `ferroos-zte-zx279133-zte_f7005mv3-sysupgrade.bin` |
+| 密钥生成 | `scripts/ota_keygen.py`（usign，或 PyNaCl / cryptography 兜底） |
 
-这些属于 **Phase 2/4**（需要 `gen-multi-ota-manifest.py` 的 BoardSpec 补丁 + 密钥）。
-**默认（Phase 1）不启用 OTA**：镜像内嵌上游公钥，官方清单没有 `zte,f7005mv3` 条目，
-设备只会显示「无更新」；升级通过 Web 上传 `.bin` 或 `sysupgrade`（标准
-`nand_do_upgrade` 路径不校验 OTA 清单签名）。
+`OTA_ENABLED=true` 时 workflow 会：
+
+1. 构建前把 `ota/release-current.pub` 拷进
+   `package/zte/zte-core/files/usr/share/zte-ota/keys/release-current.pub`，并把
+   `zte-ota/src/config.rs` 的 `DEFAULT_MANIFEST_URL` 改成上面的滚动清单 URL；
+2. 构建后用 `tools/multi-board/gen-multi-ota-manifest.py --backend pynacl` 生成并签
+   `latest.json` / `latest.json.sig`（`release_sequence = major*100+minor*10+patch`，
+   6.3.1 → 631；`build_id = github.sha`，与镜像 `/rom/etc/zwrt_build` 一致）；
+3. 把 `latest.json`、`latest.json.sig` 与 `.bin` 用 `--clobber` 覆盖到滚动 release `ota`。
+
+关闭：`gh variable set OTA_ENABLED -R qqwqtzd/FerroOS-F7005MV3 --body false`（或删除该
+variable）→ 镜像回到「内嵌上游公钥、手动升级」模式。
+
+校验：
+
+```bash
+usign -V -p ota/release-current.pub -m latest.json -x latest.json.sig   # 已用真实 usign 实测通过
+```
+
+注意：
+- 换公钥后镜像**只信任本仓库**的 OTA 清单（与上游官方签名解耦）；上游合入 F7005MV3
+  后想回官方 OTA，关掉 `OTA_ENABLED` 重编即可。
+- `zte-ota` 要求 `release_sequence` 大于设备 `/rom/etc/zwrt_sequence`（或相等且
+  version + build_id 都一致）；抓取清单时自动取 `{url}.sig`。
+- 设备端无需手工配置：`DEFAULT_MANIFEST_URL` 与内嵌公钥都在构建期改好了。
+- 当前半成品：`OTA_ENABLED` 已设 `true`，但**已产出的 `f7005mv3-v6.3.1` 镜像不启用 OTA**
+  （那一次构建用的是旧 workflow）；下一次构建（`force=true` 或上游新 tag）才会带自有 OTA 通道。
 
 ## 给上游提 PR
 

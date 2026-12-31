@@ -1,0 +1,5 @@
+# never commit private keys or python caches
+*.secret
+ota/*.secret
+ota.secret
+__pycache__/
