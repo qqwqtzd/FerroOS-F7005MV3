@@ -130,6 +130,8 @@ jobs:
       - name: Configure self-hosted OTA trust root (optional)
         if: steps.resolve.outputs.skip != 'true' && inputs.skip_build != true && vars.OTA_ENABLED == 'true'
         working-directory: upstream
+        env:
+          OTA_MIRROR_PREFIX: ${{ vars.OTA_MIRROR_PREFIX }}
         run: |
           set -euo pipefail
           pub="$GITHUB_WORKSPACE/ota/release-current.pub"
@@ -138,19 +140,41 @@ jobs:
           fi
           cp "$pub" package/zte/zte-core/files/usr/share/zte-ota/keys/release-current.pub
           url="https://github.com/${GITHUB_REPOSITORY}/releases/download/ota/latest.json"
-          python3 - "$url" <<'PY'
+          mirror="${OTA_MIRROR_PREFIX:-https://gh-proxy.com/}"
+          case "$mirror" in
+            https://*/) ;;
+            *) echo "::error::OTA_MIRROR_PREFIX must be an https:// URL ending in '/': $mirror"; exit 1 ;;
+          esac
+          python3 - "$url" "$mirror" <<'PY'
           import sys
           from pathlib import Path
-          url = sys.argv[1]
-          p = Path("package/zte/zte-rs/crates/zte-ota/src/config.rs")
-          s = p.read_text(encoding="utf-8")
-          old = '"https://heroicus.github.io/ZWRT-G100S-17N3/ota/latest.json"'
-          if old not in s:
-              raise SystemExit("DEFAULT_MANIFEST_URL literal not found in zte-ota/src/config.rs")
-          p.write_text(s.replace(old, '"' + url + '"', 1), encoding="utf-8")
-          print("DEFAULT_MANIFEST_URL ->", url)
+          url, mirror = sys.argv[1], sys.argv[2]
+
+          def sub_once(path, old, new):
+              p = Path(path)
+              s = p.read_text(encoding="utf-8")
+              if s.count(old) != 1:
+                  raise SystemExit(f"{path}: expected exactly one {old!r}, got {s.count(old)}")
+              p.write_text(s.replace(old, new, 1), encoding="utf-8")
+
+          cfg = "package/zte/zte-rs/crates/zte-ota/src/config.rs"
+          sub_once(cfg, '"https://heroicus.github.io/ZWRT-G100S-17N3/ota/latest.json"', '"' + url + '"')
+          sub_once(cfg, 'pub const DEFAULT_MIRROR_PREFIX: &str = "https://ota.heroicus.cn/";',
+                   'pub const DEFAULT_MIRROR_PREFIX: &str = "' + mirror + '";')
+          sub_once(cfg, 'mirror_mode: "auto".to_string(),', 'mirror_mode: "proxy".to_string(),')
+
+          # The shipped UCI file overrides the compiled defaults at runtime, so it
+          # MUST be rewritten too (manifest URL + gh-proxy mirror mode).
+          uci = "package/zte/zte-core/files/etc/config/zte_ota"
+          sub_once(uci, "option manifest_url 'https://heroicus.github.io/ZWRT-G100S-17N3/ota/latest.json'",
+                   "option manifest_url '" + url + "'")
+          sub_once(uci, "option mirror_mode 'auto'", "option mirror_mode 'proxy'")
+          sub_once(uci, "option mirror_prefix 'https://ota.heroicus.cn/'",
+                   "option mirror_prefix '" + mirror + "'")
+          print("OTA manifest_url   ->", url)
+          print("OTA mirror_mode    -> proxy   mirror_prefix ->", mirror)
           PY
-          echo "Self-hosted OTA trust root installed (ota/release-current.pub + rolling release 'ota')."
+          echo "Self-hosted OTA trust root installed (pubkey + rolling release 'ota' + mirror ${mirror})."
 
       - name: Maximize runner disk space
         if: steps.resolve.outputs.skip != 'true' && inputs.skip_build != true

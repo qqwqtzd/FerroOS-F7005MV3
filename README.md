@@ -114,6 +114,16 @@ sh scripts/validate-patches.sh v6.3.1
    6.3.1 → 631；`build_id = github.sha`，与镜像 `/rom/etc/zwrt_build` 一致）；
 3. 把 `latest.json`、`latest.json.sig` 与 `.bin` 用 `--clobber` 覆盖到滚动 release `ota`。
 
+**镜像加速（国内慢 → 走 gh-proxy）**：启用 OTA 时 workflow 会同时改
+`/etc/config/zte_ota`（运行时优先于编译期默认！）和 `zte-ota/src/config.rs` 的编译期默认：
+
+- `mirror_mode 'proxy'`、`mirror_prefix 'https://gh-proxy.com/'`（可用仓库 variable
+  `OTA_MIRROR_PREFIX` 覆盖前缀）；
+- `zte-ota` 的候选顺序：用户前缀（gh-proxy）→ 内置 `gh-proxy.com` / `v6.gh-proxy.com` /
+  `hk.gh-proxy.com` / `ota.heroicus.cn` → 直连；清单 `latest.json`、`.sig` 和固件 `.bin`
+  都会走代理；
+- 走镜像不影响可信性：`latest.json` 仍用内嵌公钥做 usign 验签，固件校验 sha256。
+
 关闭：`gh variable set OTA_ENABLED -R qqwqtzd/FerroOS-F7005MV3 --body false`（或删除该
 variable）→ 镜像回到「内嵌上游公钥、手动升级」模式。
 
