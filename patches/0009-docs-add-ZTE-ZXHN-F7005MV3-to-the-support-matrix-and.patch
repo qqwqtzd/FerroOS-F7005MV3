@@ -1,4 +1,4 @@
-From 2cef4462fe712792562e104a7b1b08e84a857040 Mon Sep 17 00:00:00 2001
+From dcb0972c51932e7f2e83618572de6b2af9dfd38f Mon Sep 17 00:00:00 2001
 From: FerroOS F7005MV3 Port <bot@example.invalid>
 Date: Thu, 31 Dec 2026 09:43:54 +0800
 Subject: [PATCH 9/9] docs: add ZTE ZXHN F7005MV3 to the support matrix and
@@ -11,10 +11,10 @@ Subject: [PATCH 9/9] docs: add ZTE ZXHN F7005MV3 to the support matrix and
   FerroOS sysupgrade path, stock -> bootweb/U-Boot env path, verification and
   rescue notes
 ---
- README-FERROOS.md           |   9 ++--
- docs/F7005MV3_INSTALL_ZH.md | 103 ++++++++++++++++++++++++++++++++++++
+ README-FERROOS.md           |   9 +--
+ docs/F7005MV3_INSTALL_ZH.md | 122 ++++++++++++++++++++++++++++++++++++
  docs/SUPPORTED_DEVICES.md   |   5 +-
- 3 files changed, 111 insertions(+), 6 deletions(-)
+ 3 files changed, 130 insertions(+), 6 deletions(-)
  create mode 100644 docs/F7005MV3_INSTALL_ZH.md
 
 diff --git a/README-FERROOS.md b/README-FERROOS.md
@@ -65,10 +65,10 @@ index 05e3e84..434f009 100644
  - `.github/workflows/` — `ci-quality.yml`（含秘钥/SN/LOID/真实 MAC 零泄露扫描器）与 `build-matrix.yml`
 diff --git a/docs/F7005MV3_INSTALL_ZH.md b/docs/F7005MV3_INSTALL_ZH.md
 new file mode 100644
-index 0000000..3e8259e
+index 0000000..8f76c90
 --- /dev/null
 +++ b/docs/F7005MV3_INSTALL_ZH.md
-@@ -0,0 +1,103 @@
+@@ -0,0 +1,122 @@
 +# ZTE ZXHN F7005MV3 安装指南（FerroOS 社区尝鲜版）
 +
 +适用机型：**中国移动 ZTE ZXHN F7005MV3**（HW V3.0，`vid=5`）：ZX279133（2×A53）、512 MiB DDR3、
@@ -165,13 +165,32 @@ index 0000000..3e8259e
 +3. 编程器读写 SPI-NAND（最后手段，需先备份）。
 +   `other`/bootweb 或 env 写坏时只能走 2/3。
 +
-+## 6. 没有 TTL 的建议
++## 6. TTL 与「不拆机」路线
 +
-+- 动手前尽量准备一根 **USB-TTL（3.3V，CH340/CP2102，约 ¥10）** 作为兜底；
-+- 若无 TTL：先按 §3-A 走「社区已验证的 ZWRT/ImmortalWrt F7005MV3 一键包 → 再 sysupgrade
-+  切 FerroOS」路径（该一键包会自动装好 bootweb + 正确 env），并确认 bootweb 能进（Reset 3s
-+  能打开 `192.168.9.1`）之后，再刷 FerroOS；
-+- **不要**在 bootweb/env 尚未确认可用的情况下直接手写 NAND。
++**TTL 串口需要拆机**：F7005MV3 的调试口是主板上的 4 孔空焊位（1=VCC、4=GND、2/3=TX/RX，
++出厂不焊排针），要开壳才能接（可能还需插针/探针或焊接）。接线用 **3.3V** USB-TTL，
++只接 TX/RX/GND 交叉，**严禁接 VCC**，串口参数 `115200 8N1`。
++**刷 FerroOS 不需要拆机，也不需要 TTL。**
++
++不拆机、无 TTL 的完整路线（推荐）：
++
++1. 原厂 telnet 开启（webFac / `zteOnu`）→ 全分区备份（§2）；
++2. 用社区已验证的免拆脚本/一键包（`vhu231/ZWRT-F7005MV3`、`traceless/zte133-flash`）
++   完成「写 bootweb 到 `others` 尾部 + 改 U-Boot env + 内存启动/一键刷入」——这些动作
++   全部通过 telnet/软件完成，不需要拆机；
++3. 确认 bootweb 可用（上电按 Reset 3s → `192.168.9.1` 能打开）后，再从 bootweb 或系统里
++   刷入 FerroOS `ferroos-zte-zx279133-zte_f7005mv3-sysupgrade.bin`（不保留配置）。
++
++不拆机的边界与前提：
++
++- 只写 `kernel` / `ubi`（以及社区脚本写入的 `others` 尾部 bootweb 与 env），**绝不动
++  `u-boot` 本体与 `parameter tags`**；用社区脚本（自带 U-Boot 指纹校验、回读校验），
++  不手写 NAND/env；
++- bootweb 是软件救砖：内核/rootfs 刷坏、sysupgrade 失败等都能靠它重刷（§5-1）；
++- 唯一无法靠软件救的情况是 U-Boot / `others` / env 被写坏，或 NAND 硬件故障——那才需要
++  TTL（拆机）或编程器。所以：照脚本一步步来、先备份、先确认 bootweb 能进，再动 FerroOS；
++- 若要给上游 issue #8 补「TTL 实机日志」，之后再买一根 3.3V USB-TTL 拆机补测即可，
++  不影响先做免拆验证。
 diff --git a/docs/SUPPORTED_DEVICES.md b/docs/SUPPORTED_DEVICES.md
 index e713edc..133cdb5 100644
 --- a/docs/SUPPORTED_DEVICES.md
