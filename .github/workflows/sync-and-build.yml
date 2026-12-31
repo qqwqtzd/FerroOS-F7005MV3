@@ -354,12 +354,16 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          shopt -s nullglob
+          fw=("$RUNNER_TEMP/stage"/*f7005mv3*-sysupgrade.bin)
+          if [ "${#fw[@]}" -ne 1 ]; then
+            echo "::error::expected exactly one f7005mv3 sysupgrade image in stage, got ${#fw[@]}"; exit 1
+          fi
           if ! gh release view ota --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release create ota --repo "$GITHUB_REPOSITORY" \
               --title "ZTE F7005MV3 OTA channel (stable)" \
               --notes "Rolling OTA channel for FerroOS on ZTE ZXHN F7005MV3. CI overwrites latest.json, latest.json.sig and the firmware .bin on every upstream release. Do not delete."
           fi
           gh release upload ota --repo "$GITHUB_REPOSITORY" --clobber \
-            "$RUNNER_TEMP/ota/latest.json" "$RUNNER_TEMP/ota/latest.json.sig" \
-            "$RUNNER_TEMP/stage/ferroos-zte-zx279133-zte_f7005mv3-sysupgrade.bin"
+            "$RUNNER_TEMP/ota/latest.json" "$RUNNER_TEMP/ota/latest.json.sig" "${fw[0]}"
           echo "OTA channel updated: ${{ github.server_url }}/${{ github.repository }}/releases/tag/ota"
