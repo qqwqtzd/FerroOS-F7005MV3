@@ -76,7 +76,7 @@ exist on main; this PR wires the board into the FerroOS user space and build mat
 - [ ] XG-PON O5 (GN28L97B calibration, OMCI, PPPoE), RTL8221B 2500M link,
       LAN2-4, USB 3.0/2.0, LEDs
 - [ ] `sysupgrade` keep-config + reboot; `zte-ota status` shows the board (not unknown)
-- [ ] TTL / bootweb rescue tested
+- [ ] bootweb / initramfs rescue tested (no TTL or disassembly required)
 
 > Until the checklist is complete the board stays **🧪 Community Preview**.
 
