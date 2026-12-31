@@ -1,8 +1,8 @@
 From 1d6838de52eed20e83ee798478cf81d1bc195160 Mon Sep 17 00:00:00 2001
 From: FerroOS F7005MV3 Port <bot@example.invalid>
 Date: Thu, 31 Dec 2026 09:43:53 +0800
-Subject: [PATCH 6/9] ferro-apid: add f7005mv3 capabilities snapshot and model
- labels
+Subject: [PATCH 06/10] ferro-apid: add f7005mv3 capabilities snapshot and
+ model labels
 
 - BoardCapabilities::detect(): match zte,f7005mv3 / zte,zxhn-f7005mv3
 - f7005mv3(): ubi 233 MiB, has_usb=true (USB 3.0 + 2.0), no Wi-Fi / no FTTR,
