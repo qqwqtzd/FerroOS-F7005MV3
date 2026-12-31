@@ -1,4 +1,4 @@
-From 6f1506176150a51bf2632e23d38eab62bdbeea7a Mon Sep 17 00:00:00 2001
+From 0dcb2b7131deda345e2fdde7ccd79d857e877b3d Mon Sep 17 00:00:00 2001
 From: FerroOS F7005MV3 Port <bot@example.invalid>
 Date: Thu, 31 Dec 2026 09:43:54 +0800
 Subject: [PATCH 09/13] docs: add ZTE ZXHN F7005MV3 to the support matrix and
@@ -11,14 +11,14 @@ Subject: [PATCH 09/13] docs: add ZTE ZXHN F7005MV3 to the support matrix and
   FerroOS sysupgrade path, stock -> bootweb/U-Boot env path, verification and
   rescue notes
 ---
- README-FERROOS.md           |   9 +--
- docs/F7005MV3_INSTALL_ZH.md | 117 ++++++++++++++++++++++++++++++++++++
+ README-FERROOS.md           |   9 +-
+ docs/F7005MV3_INSTALL_ZH.md | 164 ++++++++++++++++++++++++++++++++++++
  docs/SUPPORTED_DEVICES.md   |   5 +-
- 3 files changed, 125 insertions(+), 6 deletions(-)
+ 3 files changed, 172 insertions(+), 6 deletions(-)
  create mode 100644 docs/F7005MV3_INSTALL_ZH.md
 
 diff --git a/README-FERROOS.md b/README-FERROOS.md
-index 05e3e84..434f009 100644
+index 05e3e84..f55d538 100644
 --- a/README-FERROOS.md
 +++ b/README-FERROOS.md
 @@ -1,7 +1,7 @@
@@ -50,7 +50,7 @@ index 05e3e84..434f009 100644
  | **中兴 ZXEN G100P-17N3 (256M)** | **🟢 真机实测正式版** | ZX279133 (2×A53@1.2G) · 512M · 256M NAND | 10G PON + FTTR + 2.5G + 4×1G · MT7993 Wi-Fi 7 BE7200（含合扬 HYF2GQ4U 只读防砖保护） | ZTE NPU + ZCAM + WOE + BTTL SEC | [`g100p-17n3-256m-istoreos-25.12.defconfig`](configs/g100p-17n3-256m-istoreos-25.12.defconfig) |
  | **中兴 ZXHN G7715V5** | **🧪 社区编译尝鲜版** | ZX279133 (2×A53@1.2G) · 512M · 256M NAND | 10G PON + FTTR + 1×2.5G + 3×1G · 高通 QCN9224 Wi-Fi 7 BE5000 (`ath12k` + MLO) | ZTE NPU + ZCAM + BTTL SEC | [`ferroos-g7715v5.defconfig`](configs/ferroos-g7715v5.defconfig) |
  | **中兴 ZXHN F7015TV3** | **🧪 社区编译尝鲜版** | ZX279133 (2×A53@1.2G) · 512M · 256M NAND | 10G PON + 1×2.5G + 3×1G（纯有线、无 Wi-Fi/无 FTTR/无 USB） | ZTE NPU + ZCAM + BTTL SEC | [`ferroos-f7015tv3.defconfig`](configs/ferroos-f7015tv3.defconfig) |
-+| **中兴 ZXHN F7005MV3** | **🧪 社区编译尝鲜版** | ZX279133 (2×A53@1.2G) · 512M · 256M NAND（16M kernel @0x700000 + 233M UBI @0x1700000） | XG-PON + 1×2.5G + 3×1G · USB 3.0 + USB 2.0（纯有线、无 Wi-Fi/无 FTTR，中国移动 `vid=5`） | ZTE NPU + ZCAM + BTTL SEC | [`ferroos-f7005mv3.defconfig`](configs/ferroos-f7005mv3.defconfig) |
++| **中兴 ZXHN F7005MV3**（仅中国移动 `vid=5`；电信/联通版及 F7005TV3/F7015TV3/G100* 严禁互刷） | **🧪 社区编译尝鲜版** | ZX279133 (2×A53@1.2G) · 512 MiB DDR3 · 256 MiB SPI-NAND（SkyHigh ML02G300WHI00；5 分区：16M kernel @0x700000 + 233M UBI @0x1700000，param tags 2M @0x500000） | XG-PON GN28L97B + 1×2.5G RTL8221B + 3×1G · USB 3.0 + USB 2.0 · 9 LED；**无 Wi‑Fi / 无 FTTR / 无 POTS / 无 SFP** | ZTE NPU + ZCAM + BTTL SEC | [`ferroos-f7005mv3.defconfig`](configs/ferroos-f7005mv3.defconfig)（[硬件与刷机边界](docs/F7005MV3_INSTALL_ZH.md)） |
  
  ### 2. 中兴 `ZX279132` 四核光猫家族（2 款）
  
@@ -65,10 +65,10 @@ index 05e3e84..434f009 100644
  - `.github/workflows/` — `ci-quality.yml`（含秘钥/SN/LOID/真实 MAC 零泄露扫描器）与 `build-matrix.yml`
 diff --git a/docs/F7005MV3_INSTALL_ZH.md b/docs/F7005MV3_INSTALL_ZH.md
 new file mode 100644
-index 0000000..e9ade56
+index 0000000..3d7c1b6
 --- /dev/null
 +++ b/docs/F7005MV3_INSTALL_ZH.md
-@@ -0,0 +1,117 @@
+@@ -0,0 +1,164 @@
 +# ZTE ZXHN F7005MV3 安装指南（FerroOS 社区尝鲜版）
 +
 +适用机型：**中国移动 ZTE ZXHN F7005MV3**（HW V3.0，`vid=5`）：ZX279133（2×A53）、512 MiB DDR3、
@@ -76,9 +76,56 @@ index 0000000..e9ade56
 +GN28L97B XG-PON BOSA；无 Wi-Fi、无 FTTR、无 POTS。
 +
 +> [!WARNING]
-+> **严禁跨板刷机**：F7005MV3 与 `F7015TV3`（230 MiB UBI @ `0x01900000`）、`F7005TV3`
-+> （216 MiB UBI @ `0x02700000`）以及 `G100*` 的镜像**互不兼容**。刷错镜像会因分区/UBI
-+> 布局不同而无法启动。首次刷入前请先完成原厂全分区备份。
++> **仅适用于中国移动 ZTE ZXHN F7005MV3（HW V3.0，`vid=5`，`compatible = "zte,f7005mv3", "zte,zx279133"`）。**
++> **严禁跨板/跨运营商刷机**：
++> - 其它运营商（电信/联通）的“F7005MV3”或其它批次**未经确认，不要刷**（板级 `vid`/DTS/LED/PHY/光模块/校准文件可能不同）；
++> - `F7005TV3`（param tags **4 MiB**，kernel 16 MiB @ `0x1700000`，UBI 216 MiB @ `0x2700000`，10G-EPON GN28L97）、
++>   `F7015TV3`（param tags 4 MiB，kernel @ `0x900000`，UBI 230 MiB @ `0x1900000`）、
++>   `G100S-17N3` / `G100P-17N3-256M` / `G100P-17N6`（kernel @ `0x1c00000`，UBI 464 MiB @ `0x2c00000`，带 Wi‑Fi 7 + FTTR）、
++>   `G7715V5`、`G7615*`、`F7615UV3B`、`F7715TV3`、`SR1010`、`SG350H` 等任何其它机型的镜像**一律互不兼容**；
++> - 刷错镜像会因分区/UBI 布局或光口/PHY 配置不同而无法启动、丢失光校准甚至变砖。
++> - 首次刷入前请先完成原厂全分区备份（`u-boot` / `others` / `parameter tags` 与 `setmac show`）。
++
++## 0. 硬件规格与刷前自检（务必先读）
++
++| 部件 | 规格 |
++| --- | --- |
++| SoC / 内存 | ZTE ZXIC **ZX279133**（2× Cortex-A53，ARM64，最高 1200 MHz，NPU/PPU + BTTL SEC）；**512 MiB DDR3** |
++| 闪存 | **256 MiB SPI-NAND**（SkyHigh **ML02G300WHI00**，128 KiB 擦除块，SPI 50 MHz）；5 个 MTD（见 §1） |
++| 上联光口 | **XG-PON 10G 非对称**，BOSA **Semtech GN28L97B**；光管理 I2C 为 `i2c-gpio` 节点 `i2c-pon`（`/dev/i2c-0`，SCL=gpio0.9、SDA=gpio0.10，开漏，7-bit `0x51`）；激光 TX 关断 `txp-gpios = <&gpio2 2 GPIO_ACTIVE_LOW>`（拉低发光）；XG-PON MAC 中断 GIC_SPI 6 |
++| 光校准数据 | 原厂 `parameter tags`（mtd2，2 MiB）内 `bob_GN28L96_gpon.bin`：**1028 B**（1024 B + CRC32-LE）；A0h `ZTE_XGPON1ASY`、Part Number `GN28L97`；整定写入 854 字节；**该分区只读、不可擦除** |
++| 以太网 | `lan1`：1× **2.5GbE Realtek RTL8221B-VB-CG**（MDIO0 C45 地址 1，复位 gpio0.8 低有效，2500base-x 经 UNI SerDes/XPCS0）；`lan2..lan4`：3× **1GbE** 内置 ZTE GE PHY（MDIO0 地址 0xb/0xc/0xd，SMAC1..3 直连）；`mdio0_pins` 用 p2-10/p2-11 |
++| USB | 1× **USB 3.0 Host**（`usb@15010000`）+ 1× **USB 2.0 Host**（`usb@15008000`）；无内置 Hub |
++| 无线电 / 其它 | **无 Wi‑Fi**（无射频/天线/MT7996 等）、**无 FTTR**（无 ZX279201/UX3326S）、**无 POTS/FXS**、**无 SFP/SFP+ 光电复用** |
++| 按键 | Reset：gpio0.4（低有效，上电按住 3–4 秒进 bootweb；系统内长按 ≥5 秒清 overlay） |
++| 前面板 LED（9 颗，低有效） | Power `green:power` gpio2.6（默认亮）；PON `green:pon` gpio3.14（`zte-pond`：LOS 灭/未注册闪/O5 常亮）；LOS `red:los` gpio4.0；LAN1..4 `green:lan1..4` gpio4.2/4.3/4.4/4.5；USB1 `green:usb1` gpio2.5；USB2 `green:usb2` gpio0.6 |
++| 板级标识 | 型号 `ZTE ZXHN F7005MV3`，HW `V3.0`，`vid=5`；`compatible = "zte,f7005mv3", "zte,zx279133"`；`board_name = zte,f7005mv3` |
++| 镜像拓扑 | `BOARD=zte_f7005mv3`、`DEVICE_COMPAT_VERSION=1.0`、`single_ubi_no_rescue`（无 rescue 分区/无自动双槽回滚）；只接受本仓库 `ferroos-zte-zx279133-zte_f7005mv3-*` 资产 |
++
++**刷前自检（任一项不符就停手，不要刷）**：
++
++```sh
++cat /tmp/sysinfo/board_name            # 期望 zte,f7005mv3（原厂为 zte,zxhn-f7005mv3）
++tr '\0' '\n' < /proc/device-tree/compatible   # 首项必须是 zte,f7005mv3，次项 zte,zx279133
++cat /proc/mtd                          # FerroOS/ZWRT 必须是 5 个节点（u-boot/others/parameter tags/kernel/ubi）
++ls /sys/class/net                      # 只有 pon/lan1..lan4/br-lan 等；没有 wlan*/phy*-ap/fttr0
++i2cdetect -l                           # i2c-0  i2c  i2c-pon；i2cdetect -y 0 应能看到 0x51
++```
++
++> 若 `compatible` 是 `zte,f7005tv3` / `zte,f7015tv3` / `zte,g100*` 等，或 `/proc/mtd` 不是 5 个节点，
++> 或有 Wi‑Fi / FTTR 硬件：**立即停止，不要刷本镜像**。本机 `parameter tags` 只有 2 MiB，
++> 而 F7005TV3 / F7015TV3 / G100* 均为 4 MiB，切勿混用。
++
++### 0.1 严禁互刷机型对照
++
++| 机型 | `compatible` | 关键差异 | 结论 |
++| --- | --- | --- | --- |
++| **ZTE ZXHN F7005MV3（中国移动，vid=5）** | `zte,f7005mv3` / `zte,zxhn-f7005mv3` | param tags 2 M @`0x500000`；kernel 16 M @`0x700000`；UBI 233 M @`0x1700000`；GN28L97B XG-PON | ✅ 唯一适用 |
++| F7005MV3 电信版 / 联通版 / 其它批次 | 未确认 | 可能不同 `vid`/DTS/LED/PHY/光模块/校准文件 | ❌ 未验证，不要刷 |
++| ZTE ZXHN **F7005TV3**（电信，vid=4） | `zte,f7005tv3` / `zte,zxhn-f7005tv3` | param tags 4 M；kernel @`0x1700000`；UBI 216 M @`0x2700000`；10G-EPON | ❌ 严禁互刷 |
++| ZTE ZXHN **F7015TV3** | `zte,f7015tv3` / `zte,zxhn-f7015tv3` | param tags 4 M；kernel @`0x900000`；UBI 230 M @`0x1900000` | ❌ 严禁互刷 |
++| **G100S-17N3 / G100P-17N3-256M / G100P-17N6** | `zte,g100*` | kernel @`0x1c00000`；UBI 464 M @`0x2c00000`；MT7993 Wi‑Fi 7 + ZX279201/UX3326 FTTR | ❌ 严禁互刷 |
++| `G7715V5 / G7615* / F7615UV3B / F7715TV3 / SR1010 / SG350H / D849N` 等 | 各异 | DTS / 分区 / 光口 / PHY / 无线均不同 | ❌ 严禁互刷 |
 +
 +## 1. 分区布局（5 个 MTD 节点）
 +
@@ -187,7 +234,7 @@ index 0000000..e9ade56
 +- bootweb 是软件救砖：内核/rootfs 刷坏、sysupgrade 失败都能靠它重刷（§5-1）；
 +- 只要照脚本一步步来、先备份、先确认 bootweb 能进，再动 FerroOS，就全程用不到拆机手段。
 diff --git a/docs/SUPPORTED_DEVICES.md b/docs/SUPPORTED_DEVICES.md
-index e713edc..133cdb5 100644
+index e713edc..382b85b 100644
 --- a/docs/SUPPORTED_DEVICES.md
 +++ b/docs/SUPPORTED_DEVICES.md
 @@ -1,4 +1,4 @@
@@ -209,7 +256,7 @@ index e713edc..133cdb5 100644
  | **G100P-17N3 (256M)** | `g100p-17n3-256m` / `zte,g100p-17n3-256m` | **🟢 正式版** | `single_ubi_no_rescue` (`1.0`) | `*-squashfs-sysupgrade.bin` | 检测到合扬 `HYF2GQ4U` SPI-NAND 时自动触发 `nand_read_only_guard` 防止掉块变砖 |
  | **ZXHN G7715V5** | `g7715v5` / `zte,g7715v5` | **🧪 尝鲜版** | `single_ubi_no_rescue` (`1.0`) | `*-squashfs-sysupgrade.bin` | 高通 QCN9224 Wi-Fi 7 (`ath12k` + MLO，无 ZTE `zte_mru`)；256M NAND (`217 MiB` UBI) |
  | **ZXHN F7015TV3** | `f7015tv3` / `zte,f7015tv3` | **🧪 尝鲜版** | `single_ubi_no_rescue` (`1.0`) | `*-squashfs-sysupgrade.bin` | 纯有线 2.5G 光猫（`has_wifi=false`、`has_fttr=false`、`has_usb=false`）；前端自动隐藏无线与 FTTR 菜单 |
-+| **ZXHN F7005MV3** | `f7005mv3` / `zte,f7005mv3` | **🧪 尝鲜版** | `single_ubi_no_rescue` (`1.0`) | `*-squashfs-sysupgrade.bin` | 中国移动纯有线 2.5G 光猫（`has_wifi=false`、`has_fttr=false`、`has_usb=true`，USB 3.0 + USB 2.0）；16 MiB kernel @ `0x00700000` + 233 MiB UBI @ `0x01700000`；**严禁与 F7015TV3 / F7005TV3 互刷**；首次刷入见 [F7005MV3 安装指南](F7005MV3_INSTALL_ZH.md) |
++| **ZXHN F7005MV3**（仅中国移动版） | `f7005mv3` / `zte,f7005mv3`（别名 `zte,zxhn-f7005mv3`） | **🧪 尝鲜版** | `single_ubi_no_rescue` (`1.0`) | `*-squashfs-sysupgrade.bin` | 中国移动纯有线 2.5G 光猫（HW V3.0 / `vid=5`）：ZX279133（2×A53@1.2G）· 512 MiB DDR3 · 256 MiB SPI-NAND（SkyHigh ML02G300WHI00）· 1×2.5G RTL8221B + 3×1G · XG-PON GN28L97B（`i2c-pon` 0x51，`bob_GN28L96_gpon.bin` 1028 B）· USB 3.0 + USB 2.0 · 9 LED；**无 Wi‑Fi / 无 FTTR / 无 POTS / 无 SFP**（`has_wifi=false`、`has_fttr=false`、`has_usb=true`）；**5 个 MTD**：u-boot 3M @`0x0` + others 2M @`0x300000` + parameter tags 2M @`0x500000` + kernel 16M @`0x700000` + UBI 233M @`0x1700000`；**严禁与 F7005TV3（4M param tags / kernel @0x1700000 / UBI 216M @0x2700000）/ F7015TV3（kernel @0x900000 / UBI 230M @0x1900000）/ G100*（kernel @0x1c00000 / UBI 464M @0x2c00000）以及电信/联通版 F7005MV3 或任何其它 ZX279133 机型互刷**；刷前自检、硬件清单与完整互刷对照见 [F7005MV3 安装指南](F7005MV3_INSTALL_ZH.md) §0 |
  
  ---
  

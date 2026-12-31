@@ -1,4 +1,4 @@
-From a2c6b0a4e7866fd72f50aa3b44e76365883ecfcf Mon Sep 17 00:00:00 2001
+From dbfc0fccef26f47527b0b7c81286871ae42801ed Mon Sep 17 00:00:00 2001
 From: FerroOS F7005MV3 Port <bot@example.invalid>
 Date: Thu, 31 Dec 2026 17:26:38 +0800
 Subject: [PATCH 11/13] fix(zte-core): accept GN28L97 chip ID in GN28L96/97

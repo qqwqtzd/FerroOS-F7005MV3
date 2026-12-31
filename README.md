@@ -4,12 +4,33 @@
 [Heroicus/FerroOS](https://github.com/Heroicus/FerroOS) 上游版本自动出固件的补丁栈 + CI 项目。
 
 - 设计方案与调研：[PLAN.md](PLAN.md)
+- **硬件规格与刷机边界（必读）**：[docs/F7005MV3_HARDWARE_ZH.md](docs/F7005MV3_HARDWARE_ZH.md)
 - 上游 issue：#8「申请适配 ZTE ZXHN F7005MV3」
 
 > 本仓库**不存上游代码**：只放 `patches/`（`git format-patch` 产物）和一个
 > GitHub Actions workflow。每次运行都以「上游 release tag + 补丁栈」现场构建。
 
-## 当前状态（Phase 1 + Phase 2 完成，待实机验证）
+## 适用硬件与严禁互刷（务必先读）
+
+> [!WARNING]
+> 本仓库镜像**仅适用于中国移动 ZTE ZXHN F7005MV3（HW V3.0，`vid=5`，`compatible = "zte,f7005mv3", "zte,zx279133"`）**：
+> ZX279133（2×Cortex-A53@1.2GHz）+ **512 MiB DDR3** + **256 MiB SPI-NAND**（SkyHigh ML02G300WHI00）、
+> **1×2.5G RTL8221B + 3×1G**、**XG-PON 10G 非对称 GN28L97B**（`i2c-pon` / `0x51`；原厂 `parameter tags`
+> 内 `bob_GN28L96_gpon.bin` 1028 B）、**USB 3.0 + USB 2.0**、9 颗 LED；**无 Wi‑Fi、无 FTTR、无 POTS、无 SFP**。
+> 5 个 MTD 分区：`u-boot` 3 MiB @`0x0` / `others` 2 MiB @`0x300000` / `parameter tags` 2 MiB @`0x500000` /
+> `kernel` 16 MiB @`0x700000` / `ubi` 233 MiB（`0x0e900000`）@`0x1700000`。
+>
+> **严禁互刷**：`F7005TV3`（电信版，16M kernel @`0x1700000` + 216M UBI @`0x2700000` + 4M param tags）、
+> `F7015TV3`（16M @`0x900000` + 230M @`0x1900000` + 4M param tags）、`G100S-17N3` / `G100P-17N3-256M` /
+> `G100P-17N6`（464M UBI @`0x2c00000`，带 Wi‑Fi 7 + FTTR）、`G7715V5`、`G7615*`、`F7615UV3B`、`F7715TV3`、
+> `SR1010`、`SG350H` 等任何其它机型；**电信/联通版 F7005MV3 或其它运营商“同型号”也未经确认，不要刷**。
+> 刷错会因分区/UBI 或光口/PHY 配置不同而无法启动、丢失光校准甚至变砖。
+>
+> 完整硬件清单、原厂/FerroOS 分区对照、刷前自检命令、逐机型互刷对照表见
+> **[docs/F7005MV3_HARDWARE_ZH.md](docs/F7005MV3_HARDWARE_ZH.md)**；刷机步骤见
+> `docs/F7005MV3_INSTALL_ZH.md`（由补丁 0009 打入上游）。
+
+## 当前状态（实机已刷入验证；PON 修复与纯有线适配待新 build 复验）
 
 | 补丁 | 内容 |
 | --- | --- |
@@ -21,17 +42,26 @@
 | `0006` | `ferro-apid` `f7005mv3()` 能力快照 + `live_hw` 型号 + vault 白名单 + OTA apply 守卫单测 |
 | `0007` | `ferro-migrate` `F7005MV3_BOARDS` + `0x0e900000 → compat 1.0` + 迁移测试 |
 | `0008` | OTA manifest `BoardSpec` + 别名 |
-| `0009` | docs（支持矩阵 / `docs/F7005MV3_INSTALL_ZH.md`） |
+| `0009` | docs（支持矩阵 / `docs/F7005MV3_INSTALL_ZH.md` 详细硬件与防误刷指南） |
+| `0010` | defconfig 启用 34 个 shadow 密码包（修首次设置密码失败） |
+| `0011` | Rust 校准程序接受 BOSA `GN28L97` 芯片 ID（修 PON 校准 `GN28L96 chip ID mismatch`） |
+| `0012` | F7005MV3 DTS 补 `&mdio0` pinctrl 与红色 LOS LED（对齐 ZWRT 实测 DTB） |
+| `0013` | 纯有线机型适配：配置向导与概览/硬件诊断/流控/节电/终端/FTTR 轮询隐藏 Wi‑Fi/FTTR 项 |
 | workflow | `.github/workflows/sync-and-build.yml`（轮询上游 → 打补丁 → 编译 → Release） |
 
 本地验证（2026-12-31）：
-- 9 个补丁对上游 `v6.3.1` `git apply --3way` 通过；对 `main` `git am -3` 0 冲突（16 files, +1051/−11）。
-- `cargo test`：`zte-hal` 12、`zte-ota` 74、`ferro-migrate` 40 全过；新增 f7005mv3 用例全过；
-  `ferro-apid` 新增用例通过（全量跑在该沙箱里有 7 个 `app_store::proxy` 预存在失败 + 1 个时序
-  flake，干净 v6.3.1 同样复现，与本补丁无关）。
-- `python3 -m unittest discover -s tools/multi-board` 8/8 通过；合成的 `zte,f7005mv3` 镜像可生成并通过 manifest 校验。
+- 13 个补丁对上游 `v6.3.1` `git apply --3way` 通过（`scripts/validate-patches.sh v6.3.1` → OK）。
+- `cargo test`：`zte-hal` 12、`zte-ota` 74、`ferro-migrate` 40、`zte-sqm-engine` 36、`zte-pon-omci` 47 全过；
+  `ferro-apid` 的 `setup_wizard` 19 用例与 f7005 相关 2 用例通过（`ferro-apid` 全量在该环境仍有 7 个
+  `app_store::proxy` 预存在失败 + 1 个时序 flake，干净 v6.3.1 同样复现，与本补丁无关）。
+- 前端 `node package/zte/ferro-web/scripts/build.mjs` 构建通过（CI 构建步骤会重新生成 dist）。
+- `python3 -m unittest discover -s tools/multi-board` 8/8 通过；`python3 -c "import yaml; yaml.safe_load(open('.github/workflows/sync-and-build.yml'))"` 通过。
 
-未验证：真实 `make defconfig` / 全量编译（交给 GitHub Actions）；实机刷入（等硬件到货）。
+实机状态（2026-12-31，中国移动 F7005MV3）：
+- 已刷入含 shadow 修复的 build `fae38d51…`：bootweb 刷机、5 分区、Web 首次登录与设置密码、LAN/RTL8221B 正常。
+- PON 定位：`npu-pon` 驱动与 `i2c-0`（0x51）正常，但 Rust 校准把芯片 ID 写死为 `GN28L96`，
+  本机光模块报告 `GN28L97` → `calib_status=failed`、DDM 全 0、LOS=1、不注册；已由 0011 修复。
+- 待实机复验：新 build 的 PON O5 注册/OMCI/PPPoE、lan1 2500M、USB 3.0/2.0 存储、纯有线向导界面。
 
 ## 目录
 
@@ -39,6 +69,7 @@
 patches/                     按功能拆分的 git-format-patch（基于上游 tag 生成）
 scripts/validate-patches.sh  本地验证：浅克隆上游 tag 并 git apply --3way 全部补丁
 .github/workflows/sync-and-build.yml
+docs/F7005MV3_HARDWARE_ZH.md 硬件规格 / 分区 / 刷机边界 / 严禁互刷机型对照（必读）
 PLAN.md                      可行性研究 / 缺口清单 / 刷机路线 / OTA 方案
 ```
 
