@@ -11,7 +11,7 @@
 [![License](https://img.shields.io/badge/license-GPL--2.0--only-536175)](https://github.com/Heroicus/FerroOS/blob/main/COPYING)
 [![Build](https://img.shields.io/badge/build-GitHub%20Actions-2088ff)](https://github.com/qqwqtzd/FerroOS-F7005MV3/actions/workflows/sync-and-build.yml)
 
-[硬件规格](docs/F7005MV3_HARDWARE_ZH.md) · [方案与调研](PLAN.md) · [上游 PR 草稿](docs/UPSTREAM_PR.md) · [Releases](https://github.com/qqwqtzd/FerroOS-F7005MV3/releases) · [上游 issue #8](https://github.com/Heroicus/FerroOS/issues/8)
+[硬件规格](docs/F7005MV3_HARDWARE_ZH.md) · [温度与散热](docs/THERMAL_ZH.md) · [方案与调研](PLAN.md) · [上游 PR 草稿](docs/UPSTREAM_PR.md) · [Releases](https://github.com/qqwqtzd/FerroOS-F7005MV3/releases) · [上游 issue #8](https://github.com/Heroicus/FerroOS/issues/8)
 
 </div>
 
@@ -82,6 +82,7 @@
 | `0004–0008` | 运行时识别：`zte-hal`、`zte-ota`、`ferro-apid`、`ferro-migrate`、OTA manifest BoardSpec |
 | `0009–0013` | 文档、shadow 密码工具、PON 校准接受 GN28L97、DTS（`mdio0` pinctrl + LOS LED）、纯有线 UI |
 | `0014–0034` | 实机反馈修复：向导 / 网络 / 固件更新（OTA、sysupgrade、UBI 安全加固）/ LED / 界面文案 / 审计与 PON / DTS OPP 与热保护 / VFAT·exFAT |
+| `0035` | 无风扇 F7005MV3 默认 `schedutil 500–1000 MHz`（`ferro-migrate` R12 一次性迁移 + 设置向导对齐）；不改 PVT 温度换算，见 [docs/THERMAL_ZH.md](docs/THERMAL_ZH.md) |
 
 > 每条补丁的根因与验证写在 `patches/*.patch` 的提交正文里，`git log --oneline` 可看全貌。
 > 补丁基于上游 tag `v6.3.1` 用 `git format-patch` 生成，`scripts/validate-patches.sh` 负责重放验证。
@@ -132,11 +133,11 @@ cd upstream/package/zte/zte-rs && cargo test --offline --locked \
 ## 仓库结构
 
 ```text
-patches/            22 个 git-format-patch 补丁（基于上游 v6.3.1）
+patches/            35 个 git-format-patch 补丁（基于上游 v6.3.1）
 scripts/            validate-patches.sh（补丁重放验证）· ota_keygen.py（OTA 密钥生成）
 ota/                release-current.pub（OTA 公钥，指纹 14c87e468acc0f5f）
 .github/workflows/  sync-and-build.yml（跟随上游构建 + OTA 发布）
-docs/               F7005MV3_HARDWARE_ZH.md（硬件 / 互刷边界）· UPSTREAM_PR.md · DESKTOP_AGENT_HANDOFF.md
+docs/               F7005MV3_HARDWARE_ZH.md（硬件 / 互刷边界）· THERMAL_ZH.md（PVT 温度与散热）· UPSTREAM_PR.md · DESKTOP_AGENT_HANDOFF.md
 PLAN.md             可行性研究 / 缺口清单 / 刷机路线 / OTA 方案
 ```
 
@@ -157,6 +158,7 @@ PLAN.md             可行性研究 / 缺口清单 / 刷机路线 / OTA 方案
 | 文档 | 内容 |
 | --- | --- |
 | [docs/F7005MV3_HARDWARE_ZH.md](docs/F7005MV3_HARDWARE_ZH.md) | 硬件规格、原厂 / FerroOS 分区对照、刷前自检、逐机型互刷对照 |
+| [docs/THERMAL_ZH.md](docs/THERMAL_ZH.md) | PVT 温度公式核对、原厂对照、thermal trips 与默认 schedutil 策略 |
 | [docs/UPSTREAM_PR.md](docs/UPSTREAM_PR.md) | 上游 PR 草稿与实机验证 checklist |
 | [docs/DESKTOP_AGENT_HANDOFF.md](docs/DESKTOP_AGENT_HANDOFF.md) | 交接给桌面 agent 的提示词与工作流 |
 | [PLAN.md](PLAN.md) | 可行性研究、缺口清单、刷机路线、OTA 方案 |
