@@ -62,9 +62,16 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           INPUT_TAG: ${{ inputs.upstream_tag }}
           INPUT_FORCE: ${{ inputs.force }}
+          PINNED_TAG: ${{ vars.UPSTREAM_PINNED_TAG }}
         run: |
           set -euo pipefail
           tag="${INPUT_TAG:-}"
+          if [ -z "$tag" ]; then
+            # Optional repository variable pinning the upstream tag while the patch
+            # stack is validated only against that release (e.g. v6.3.1). Empty =
+            # follow the latest stable release.
+            tag="${PINNED_TAG:-}"
+          fi
           if [ -z "$tag" ]; then
             tag="$(gh api "repos/${UPSTREAM_REPO}/releases?per_page=30" \
               --jq '[.[] | select((.draft|not) and (.prerelease|not))][0].tag_name')"
