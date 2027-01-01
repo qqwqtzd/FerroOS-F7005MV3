@@ -1,0 +1,178 @@
+From 50477b1c41e2089ea3b1927fbb5b1d272d9e64c0 Mon Sep 17 00:00:00 2001
+From: qqwqtzd <4132061+qqwqtzd@users.noreply.github.com>
+Date: Fri, 1 Jan 2027 11:11:30 +0800
+Subject: [PATCH 30/31] fix(upgrade,api,ops): F7005 sysinfo/compat, security
+ headers, typed USB mounts, 4-port netports
+
+---
+ .../zte/zte-rs/crates/ferro-apid/src/http.rs  | 17 +++++++
+ .../zte-rs/crates/ferro-migrate/src/steps.rs  |  2 +-
+ .../zte-rs/crates/ferro-ops/src/blockmount.rs | 50 ++++++++++++++++---
+ .../crates/ferro-upgrade/src/sysinfo.rs       | 22 ++++++++
+ 4 files changed, 82 insertions(+), 9 deletions(-)
+
+diff --git a/package/zte/zte-rs/crates/ferro-apid/src/http.rs b/package/zte/zte-rs/crates/ferro-apid/src/http.rs
+index 2063f95d..de43fcc6 100644
+--- a/package/zte/zte-rs/crates/ferro-apid/src/http.rs
++++ b/package/zte/zte-rs/crates/ferro-apid/src/http.rs
+@@ -314,6 +314,23 @@ impl HttpResponse {
+         if !has_cache_ctrl {
+             out.write_all(b"Cache-Control: no-store\r\n")?;
+         }
++        let has_hdr = |name: &str| {
++            self.extra_headers
++                .iter()
++                .any(|(k, _)| k.eq_ignore_ascii_case(name))
++        };
++        if !has_hdr("x-content-type-options") {
++            out.write_all(b"X-Content-Type-Options: nosniff\r\n")?;
++        }
++        if !has_hdr("x-frame-options") {
++            out.write_all(b"X-Frame-Options: DENY\r\n")?;
++        }
++        if !has_hdr("referrer-policy") {
++            out.write_all(b"Referrer-Policy: no-referrer\r\n")?;
++        }
++        if !has_hdr("content-security-policy") {
++            out.write_all(b"Content-Security-Policy: frame-ancestors 'none'\r\n")?;
++        }
+         out.write_all(b"Connection: close\r\n")?;
+         for (k, v) in &self.extra_headers {
+             write!(out, "{k}: {v}\r\n")?;
+diff --git a/package/zte/zte-rs/crates/ferro-migrate/src/steps.rs b/package/zte/zte-rs/crates/ferro-migrate/src/steps.rs
+index 51372124..3bed7460 100644
+--- a/package/zte/zte-rs/crates/ferro-migrate/src/steps.rs
++++ b/package/zte/zte-rs/crates/ferro-migrate/src/steps.rs
+@@ -363,7 +363,7 @@ pub fn step_s04_system_base_defaults(env: &Env, is_upgrade: bool) -> Result<(),
+         let np_path = env.path("/etc/config/luci_netports");
+         let empty_or_missing = fs::metadata(&np_path).map(|m| m.len() == 0).unwrap_or(true);
+         if empty_or_missing {
+-            let tpl = if env.is_g7715v5() {
++            let tpl = if env.is_g7715v5() || env.is_f7005mv3_board() {
+                 LUCI_NETPORTS_4PORT_TEMPLATE
+             } else {
+                 LUCI_NETPORTS_TEMPLATE
+diff --git a/package/zte/zte-rs/crates/ferro-ops/src/blockmount.rs b/package/zte/zte-rs/crates/ferro-ops/src/blockmount.rs
+index 63e5a9f2..8c02051b 100644
+--- a/package/zte/zte-rs/crates/ferro-ops/src/blockmount.rs
++++ b/package/zte/zte-rs/crates/ferro-ops/src/blockmount.rs
+@@ -59,6 +59,10 @@ pub trait BlockOps {
+     fn block_info(&self, dev: Option<&str>) -> io::Result<String>;
+     fn is_mounted(&self, root: &Path, mountpoint: &str) -> bool;
+     fn mount_device(&self, dev: &str, mountpoint: &str) -> io::Result<()>;
++    fn mount_device_typed(&self, dev: &str, fs_type: &str, mountpoint: &str) -> io::Result<()> {
++        let _ = fs_type;
++        self.mount_device(dev, mountpoint)
++    }
+     fn ksmbd_enabled(&self, root: &Path) -> bool;
+     fn reload_ksmbd(&self, root: &Path) -> io::Result<()>;
+     fn sleep(&self, dur: Duration);
+@@ -86,18 +90,35 @@ impl BlockOps for RealBlockOps {
+     }
+ 
+     fn mount_device(&self, dev: &str, mountpoint: &str) -> io::Result<()> {
+-        let status = Command::new("busybox")
+-            .args(["mount", dev, mountpoint])
++        self.mount_device_typed(dev, "", mountpoint)
++    }
++
++    fn mount_device_typed(&self, dev: &str, fs_type: &str, mountpoint: &str) -> io::Result<()> {
++        let mut cmd = Command::new("busybox");
++        cmd.arg("mount");
++        if !fs_type.is_empty() {
++            cmd.args(["-t", fs_type]);
++        }
++        if matches!(fs_type, "vfat" | "exfat" | "msdos" | "ntfs") {
++            cmd.args(["-o", "iocharset=utf8"]);
++        }
++        cmd.arg(dev).arg(mountpoint);
++        let out = cmd
+             .stdin(Stdio::null())
+             .stdout(Stdio::null())
+-            .stderr(Stdio::null())
+-            .status()?;
+-        if status.success() {
++            .stderr(Stdio::piped())
++            .output()?;
++        if out.status.success() {
+             Ok(())
+         } else {
++            let stderr = String::from_utf8_lossy(&out.stderr);
+             Err(io::Error::new(
+                 io::ErrorKind::Other,
+-                format!("busybox mount {dev} {mountpoint} exited with {status}"),
++                format!(
++                    "busybox mount -t {fs_type} {dev} {mountpoint} failed ({}): {}",
++                    out.status,
++                    stderr.trim()
++                ),
+             ))
+         }
+     }
+@@ -752,8 +773,21 @@ config global
+                     continue;
+                 }
+                 let mp_fs = resolve_root(root, &candidate);
+-                if fs::create_dir_all(&mp_fs).is_ok() {
+-                    let _ = ops.mount_device(&part.device, &candidate);
++                match fs::create_dir_all(&mp_fs) {
++                    Ok(()) => {
++                        if let Err(e) = ops.mount_device_typed(&part.device, &part.fs_type, &candidate) {
++                            eprintln!(
++                                "blockmount: failed mounting {} ({} -> {}) : {e}",
++                                part.device, part.fs_type, candidate
++                            );
++                        }
++                    }
++                    Err(e) => {
++                        eprintln!(
++                            "blockmount: failed creating mountpoint {candidate} for {}: {e}",
++                            part.device
++                        );
++                    }
+                 }
+             }
+             let pending_path = resolve_root(root, KSMBD_RELOAD_PENDING_PATH);
+diff --git a/package/zte/zte-rs/crates/ferro-upgrade/src/sysinfo.rs b/package/zte/zte-rs/crates/ferro-upgrade/src/sysinfo.rs
+index 63b035df..3a72bab9 100644
+--- a/package/zte/zte-rs/crates/ferro-upgrade/src/sysinfo.rs
++++ b/package/zte/zte-rs/crates/ferro-upgrade/src/sysinfo.rs
+@@ -280,6 +280,9 @@ pub fn normalize_board(raw: &str) -> String {
+         | "zte,zx279133-g7715v5"
+         | "zte_zx279133-g7715v5" => "zte,g7715v5".to_string(),
+         "zte_f7715tv3" => "zte,f7715tv3".to_string(),
++        "zte,zxhn-f7005mv3" | "zte_zxhn-f7005mv3" | "zte_f7005mv3" => {
++            "zte,f7005mv3".to_string()
++        }
+         // Preserve Syzygy brick-prevention guard: never normalize zte,g7615-cmcc or zte,hx5-fm1pro.
+         "zte,g7615" | "zte_g7615" | "zte,g7615-cu" | "zte_g7615-cu" | "zte,g7615-ct"
+         | "zte_g7615-ct" => "zte,g7615".to_string(),
+@@ -464,6 +467,25 @@ pub fn detect_hw_compat_version(sysroot: &Path) -> Option<String> {
+                 None
+             }
+         }
++        "zte,f7005mv3" => {
++            let offsets_ok = match (
++                read_mtd_offset(sysroot, &k.dev),
++                read_mtd_offset(sysroot, &u.dev),
++            ) {
++                (Some(ko), Some(uo)) => ko == 0x0070_0000 && uo == 0x0170_0000,
++                _ => true,
++            };
++            if rescue.is_none()
++                && valid_g100_peb
++                && u.size == 0x0e90_0000
++                && u.size % u.erasesize == 0
++                && offsets_ok
++            {
++                Some("1.0".to_string())
++            } else {
++                None
++            }
++        }
+         _ => None,
+     }
+ }
+-- 
+2.50.1 (Apple Git-155)
+
