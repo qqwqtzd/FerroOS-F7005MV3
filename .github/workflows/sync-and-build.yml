@@ -213,6 +213,10 @@ jobs:
         with:
           targets: aarch64-unknown-linux-musl
 
+      - name: Add no_std kernel-engine Rust target (FerroOS v7+ ferro-kcore)
+        if: steps.resolve.outputs.skip != 'true' && inputs.skip_build != true
+        run: rustup target add aarch64-unknown-none-softfloat
+
       - name: Setup Node.js 22 for ferro-web
         if: steps.resolve.outputs.skip != 'true' && inputs.skip_build != true
         uses: actions/setup-node@v4
