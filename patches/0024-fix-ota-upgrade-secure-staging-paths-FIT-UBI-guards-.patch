@@ -1,0 +1,344 @@
+From 5967b796c45f6b69b60ae8313b0eca4be8795070 Mon Sep 17 00:00:00 2001
+From: qqwqtzd <4132061+qqwqtzd@users.noreply.github.com>
+Date: Fri, 1 Jan 2027 10:19:27 +0800
+Subject: [PATCH 24/27] fix(ota,upgrade): secure staging paths, FIT/UBI guards,
+ upgrade error handling
+
+---
+ .../src/domains_ops/system/general.rs         | 18 ++++--
+ .../ferro-apid/src/domains_ops/system/ota.rs  | 54 +++++++++++++-----
+ .../src/domains_ops/system/tests.rs           |  1 +
+ .../zte-rs/crates/ferro-apid/src/server.rs    |  9 ++-
+ .../zte/base-files/lib/upgrade/platform.sh    | 56 ++++++++++++++-----
+ .../lib/preinit/05_zte_ubi_overlay_prepare    |  2 +-
+ 6 files changed, 102 insertions(+), 38 deletions(-)
+
+diff --git a/package/zte/zte-rs/crates/ferro-apid/src/domains_ops/system/general.rs b/package/zte/zte-rs/crates/ferro-apid/src/domains_ops/system/general.rs
+index 4c893b59..fbdd3be8 100644
+--- a/package/zte/zte-rs/crates/ferro-apid/src/domains_ops/system/general.rs
++++ b/package/zte/zte-rs/crates/ferro-apid/src/domains_ops/system/general.rs
+@@ -1263,9 +1263,12 @@ fn strip_klog_level_prefixes(raw: &str) -> String {
+             out.push('\n');
+         }
+         let stripped = if let Some(after_lt) = line.strip_prefix('<') {
+-            let max_scan = after_lt.len().min(5);
+-            if let Some(gt_pos) = after_lt[..max_scan].find('>') {
+-                if gt_pos > 0 && after_lt[..gt_pos].bytes().all(|b| b.is_ascii_digit()) {
++            // Scan bytes only up to 5 ASCII bytes: slicing `after_lt[..max_scan]` directly
++            // can panic if max_scan lands inside a multi-byte UTF-8 character.
++            let bytes = after_lt.as_bytes();
++            let max_scan = bytes.len().min(5);
++            if let Some(gt_pos) = bytes[..max_scan].iter().position(|&b| b == b'>') {
++                if gt_pos > 0 && bytes[..gt_pos].iter().all(|b| b.is_ascii_digit()) {
+                     &after_lt[gt_pos + 1..]
+                 } else {
+                     line
+@@ -1345,7 +1348,7 @@ pub fn handle_system_logs(
+             let cmd_res = if is_dmesg {
+                 crate::live_hw::run_cmd_capture_timeout("dmesg", &[], 3000)
+             } else {
+-                crate::live_hw::run_cmd_capture_timeout("logread", &["-l", "200"], 3000)
++                crate::live_hw::run_cmd_capture_timeout("logread", &["-l", "1000"], 3000)
+             };
+             if let Ok((0, out, _)) = cmd_res {
+                 if !out.trim().is_empty() {
+@@ -1371,17 +1374,20 @@ pub fn handle_system_logs(
+             }
+         }
+     }
++    const LOG_TAIL_MAX: usize = 1000;
+     let lines: Vec<&str> = raw.lines().collect();
+-    let tail_start = lines.len().saturating_sub(200);
++    let tail_start = lines.len().saturating_sub(LOG_TAIL_MAX);
+     let receipt = build_read_receipt(
+         board,
+         found,
+         HwProgrammed::NotApplicable,
+         if is_dmesg { "kernel dmesg ring tail" } else { "syslog ring tail" },
+     );
+-    let mut w = JsonWriter::with_capacity(2048);
++    let mut w = JsonWriter::with_capacity(4096);
+     w.begin_obj();
+     write_board_header(&mut w, board);
++    w.kv_bool("truncated", tail_start > 0);
++    w.kv_u64("total_lines", lines.len() as u64);
+     w.key_arr("lines");
+     for l in &lines[tail_start..] {
+         w.val_str(&redact_log_line(l));
+diff --git a/package/zte/zte-rs/crates/ferro-apid/src/domains_ops/system/ota.rs b/package/zte/zte-rs/crates/ferro-apid/src/domains_ops/system/ota.rs
+index 21890da1..8b88a257 100644
+--- a/package/zte/zte-rs/crates/ferro-apid/src/domains_ops/system/ota.rs
++++ b/package/zte/zte-rs/crates/ferro-apid/src/domains_ops/system/ota.rs
+@@ -5,6 +5,7 @@
+ use std::collections::BTreeMap;
+ use std::fs::{self, OpenOptions};
+ use std::io::{Read, Seek, SeekFrom, Write};
++use std::os::unix::fs::OpenOptionsExt;
+ use std::os::unix::fs::PermissionsExt;
+ use std::os::unix::process::CommandExt;
+ use std::path::{Path, PathBuf};
+@@ -30,9 +31,11 @@ use crate::snapshot::BoardCapabilities;
+ pub(super) const OTA_UPLOAD_MAX_TOTAL_BYTES: u64 = 64 * 1024 * 1024;
+ const OTA_HEADROOM_BYTES: u64 = 48 * 1024 * 1024;
+ const OTA_FLASH_ERR_LOG_PATH: &str = "/tmp/ferro-flash-err.log";
+-pub(super) const OTA_UPLOAD_PART_NAME: &str = "ferro-upload.bin.part";
+-pub(super) const OTA_UPLOAD_FINAL_NAME: &str = "ferro-firmware.bin";
+-pub(super) const OTA_UPLOAD_META_NAME: &str = "ferro-firmware.meta";
++// Local staging lives inside the root-only 0700 `/tmp/zte-ota` directory (created by
++// the unified transaction lock) instead of world-writable `/tmp` fixed paths.
++pub(super) const OTA_UPLOAD_PART_NAME: &str = "zte-ota/ferro-upload.bin.part";
++pub(super) const OTA_UPLOAD_FINAL_NAME: &str = "zte-ota/ferro-firmware.bin";
++pub(super) const OTA_UPLOAD_META_NAME: &str = "zte-ota/ferro-firmware.meta";
+ pub(super) const OTA_ZTE_SUBDIR: &str = "zte-ota";
+ pub(super) const OTA_TX_LOCK_REL: &str = "zte-ota/transaction.lock";
+ const OTA_HANDOFF_REL: &str = "zte-ota/handoff.json";
+@@ -69,24 +72,36 @@ pub(super) fn is_ota_handoff_active(work_dir: &Path) -> bool {
+ /// `ferro-upload.bin.part`, `ferro-firmware.meta`, and `zte-ota/firmware.bin*`) while
+ /// NEVER touching `transaction.lock`, `handoff.json`, or `state.json`.
+ pub(super) fn clean_stale_ota_staging_files(work_dir: &Path) {
++    // Private local staging files (inside root-only /tmp/zte-ota).
+     let _ = fs::remove_file(work_dir.join(OTA_UPLOAD_PART_NAME));
+     let _ = fs::remove_file(work_dir.join(OTA_UPLOAD_FINAL_NAME));
+     let _ = fs::remove_file(work_dir.join(OTA_UPLOAD_META_NAME));
++    // Legacy fixed-path staging files from older images in world-writable /tmp.
+     if let Ok(rd) = fs::read_dir(work_dir) {
+         for ent in rd.flatten() {
+             if let Some(name) = ent.file_name().to_str() {
+-                if name.starts_with(OTA_UPLOAD_FINAL_NAME) {
++                if name.starts_with("ferro-firmware.bin") || name == "ferro-upload.bin.part" || name == "ferro-firmware.meta" {
+                     let _ = fs::remove_file(ent.path());
+                 }
+             }
+         }
+     }
+-    let zte_ota_dir = work_dir.join(OTA_ZTE_SUBDIR);
+-    if let Ok(rd) = fs::read_dir(&zte_ota_dir) {
+-        for ent in rd.flatten() {
+-            if let Some(name) = ent.file_name().to_str() {
+-                if name.starts_with("firmware.bin") {
+-                    let _ = fs::remove_file(ent.path());
++    // Online zte-ota staging: never delete a Ready/downloading online image while the
++    // online transaction still reports it as ready_to_flash (state.json would desync).
++    use zte_ota::state::{OtaState, Phase};
++    let online_phase = OtaState::load(None).phase;
++    let online_busy = matches!(
++        online_phase,
++        Phase::Downloading | Phase::Verifying | Phase::Ready | Phase::Flashing
++    );
++    if !online_busy {
++        let zte_ota_dir = work_dir.join(OTA_ZTE_SUBDIR);
++        if let Ok(rd) = fs::read_dir(&zte_ota_dir) {
++            for ent in rd.flatten() {
++                if let Some(name) = ent.file_name().to_str() {
++                    if name.starts_with("firmware.bin") {
++                        let _ = fs::remove_file(ent.path());
++                    }
+                 }
+             }
+         }
+@@ -422,11 +437,21 @@ fn force_local_image_guard(
+             detected
+         }
+     };
+-    let kernel_limit =
++    let kernel_mtd =
+         live_mtd_partition_limit("kernel").ok_or("无法读取 kernel 分区大小，禁止强制刷写")?;
+-    let rootfs_limit = live_mtd_partition_limit("ubi")
++    // Respect the board's hard FIT limit (15 MiB on F7005MV3) even though the raw
++    // kernel MTD partition is 16 MiB.
++    let kernel_limit = if board.fit_hard_limit_bytes > 0 {
++        kernel_mtd.min(board.fit_hard_limit_bytes)
++    } else {
++        kernel_mtd
++    };
++    let ubi_or_rootfs = live_mtd_partition_limit("ubi")
+         .or_else(|| live_mtd_partition_limit("rootfs"))
+         .ok_or("无法读取 rootfs/ubi 分区大小，禁止强制刷写")?;
++    // Keep headroom for UBI overhead/rootfs_data rather than allowing rootfs to fill
++    // the entire UBI partition.
++    let rootfs_limit = ubi_or_rootfs.saturating_sub(8 * 1024 * 1024);
+     force_image_guard(firmware, &live_board, kernel_limit, rootfs_limit)
+ }
+ 
+@@ -686,10 +711,11 @@ pub(super) fn ota_upload_impl(
+             }
+         }
+ 
++        // Root-only parent dir + create_new avoids symlink/truncate races on shared /tmp.
+         let mut f = match OpenOptions::new()
+-            .create(true)
+-            .truncate(true)
++            .create_new(true)
+             .write(true)
++            .mode(0o600)
+             .open(&part_path)
+         {
+             Ok(f) => f,
+diff --git a/package/zte/zte-rs/crates/ferro-apid/src/domains_ops/system/tests.rs b/package/zte/zte-rs/crates/ferro-apid/src/domains_ops/system/tests.rs
+index 1dbda1d5..e2450dc3 100644
+--- a/package/zte/zte-rs/crates/ferro-apid/src/domains_ops/system/tests.rs
++++ b/package/zte/zte-rs/crates/ferro-apid/src/domains_ops/system/tests.rs
+@@ -570,6 +570,7 @@ fn make_sysupgrade_tar(board_dir: &str, control: &[u8], kernel: &[u8], root: &[u
+ #[test]
+ fn local_ota_force_flash_requires_explicit_flag_strict_guard_and_force_test() {
+     let dir = tmp_dir("ota_force");
++    fs::create_dir_all(dir.join(OTA_ZTE_SUBDIR)).unwrap();
+     let board = BoardCapabilities::f7005mv3();
+     let mut kernel = vec![0u8; 4096];
+     kernel[..4].copy_from_slice(&[0xd0, 0x0d, 0xfe, 0xed]);
+diff --git a/package/zte/zte-rs/crates/ferro-apid/src/server.rs b/package/zte/zte-rs/crates/ferro-apid/src/server.rs
+index 12dc2dce..505b5425 100644
+--- a/package/zte/zte-rs/crates/ferro-apid/src/server.rs
++++ b/package/zte/zte-rs/crates/ferro-apid/src/server.rs
+@@ -3318,9 +3318,12 @@ fn dispatch_rest(
+             handle_system_general_post(req, &shared.tx_state_dir, &board, req_id)
+         }
+         ("GET", "/api/system/services") => handle_system_services_get(sysroot, &board),
+-        ("POST", "/api/system/services") => {
+-            handle_system_general_post(req, &shared.tx_state_dir, &board, req_id)
+-        }
++        ("POST", "/api/system/services") => HttpResponse::error_json(
++            405,
++            "METHOD_NOT_ALLOWED",
++            "请使用 POST /api/system/services/<name>/<action> 控制服务，或不含 action 的 /api/system/general 保存常规设置",
++            req_id,
++        ),
+         ("GET", "/api/system/cron") => handle_system_cron_get(sysroot, &board),
+         ("POST", "/api/system/cron") => {
+             handle_system_cron_post(req, sysroot, &board, req_id)
+diff --git a/target/linux/zte/base-files/lib/upgrade/platform.sh b/target/linux/zte/base-files/lib/upgrade/platform.sh
+index d7c3edae..9acc38a9 100644
+--- a/target/linux/zte/base-files/lib/upgrade/platform.sh
++++ b/target/linux/zte/base-files/lib/upgrade/platform.sh
+@@ -713,33 +713,38 @@ zte_tar_root_is_ubi() {
+ 
+ zte_shared_ubi_prepare_overlay() {
+ 	local ubidev="$1"
+-	local ubivol mnt=/tmp/zte_overlay
++	local ubivol mnt=/tmp/zte_overlay rc=0
+ 
+-	[ -n "$ubidev" ] || return 0
++	[ -n "$ubidev" ] || return 1
+ 	ubivol="$(zte_find_ubi_vol "$ubidev" rootfs_data)"
+ 	if [ -z "$ubivol" ]; then
+ 		ubimkvol "/dev/$ubidev" -N rootfs_data -m >/dev/null 2>&1 || true
+ 		ubivol="$(zte_find_ubi_vol "$ubidev" rootfs_data)"
+ 	fi
+ 	[ -n "$ubivol" ] || {
+-		v "failed to create rootfs_data on $ubidev; overlay will be initialized on boot"
+-		return 0
++		v "failed to create rootfs_data on $ubidev"
++		return 1
+ 	}
+ 
+ 	mkdir -p "$mnt"
+ 	if ! mount -t ubifs "/dev/$ubivol" "$mnt" 2>/dev/null; then
+-		v "cannot mount $ubivol for backup restore; overlay will be initialized on boot"
++		v "cannot mount $ubivol for backup restore"
+ 		rmdir "$mnt" 2>/dev/null || true
+-		return 0
++		return 1
+ 	fi
+ 
+ 	rm -rf "$mnt"/* "$mnt"/.[!.]* "$mnt"/..?* 2>/dev/null || true
+-	[ -n "$UPGRADE_BACKUP" ] && [ -f "$UPGRADE_BACKUP" ] &&
+-		cp "$UPGRADE_BACKUP" "$mnt/${BACKUP_FILE:-sysupgrade.tgz}"
++	if [ -n "$UPGRADE_BACKUP" ] && [ -f "$UPGRADE_BACKUP" ]; then
++		if ! cp "$UPGRADE_BACKUP" "$mnt/${BACKUP_FILE:-sysupgrade.tgz}"; then
++			v "failed to copy configuration backup to rootfs_data"
++			rc=1
++		fi
++	fi
+ 
+-	sync
+-	umount "$mnt"
++	sync || rc=1
++	umount "$mnt" || rc=1
+ 	rmdir "$mnt" 2>/dev/null || true
++	return "$rc"
+ }
+ 
+ zte_dual_ubi_check_image() {
+@@ -1144,7 +1149,11 @@ platform_check_image() {
+ 				else
+ 					CI_KERNPART="kernel"
+ 					CI_UBIPART="ubi"
+-					nand_do_platform_check "$(zte_board_name)" "$1"
++					check_board="$(zte_board_name)"
++					case "$check_board" in
++						zte,zxhn-f7005mv3) check_board="zte,f7005mv3" ;;
++					esac
++					nand_do_platform_check "$check_board" "$1"
+ 				fi
+ 			elif [ -n "$(find_mtd_index kernel)" ] && [ -n "$rfs" ] && [ -n "$rdata" ]; then
+ 				k="$(find_mtd_index kernel)"
+@@ -1203,6 +1212,7 @@ platform_pre_upgrade() {
+ zte_f7005_do_upgrade() {
+ 	local img="$1" kmtd umtd cmd board_dir kmagic rmagic ksz rsz kpart_sz upart_sz
+ 	local kdev udev ktmp="/tmp/f7005-kernel.fit" ubidev rvol
++	local peb_sz total_peb ws leb_sz bad_rsvd max_bytes
+ 
+ 	kmtd="$(find_mtd_index kernel)"
+ 	umtd="$(find_mtd_index ubi)"
+@@ -1258,9 +1268,23 @@ zte_f7005_do_upgrade() {
+ 		v "invalid SquashFS rootfs payload; flash untouched"
+ 		return 1
+ 	fi
+-	if [ -r "/sys/class/mtd/mtd${umtd}/size" ]; then
++	if [ -r "/sys/class/mtd/mtd${umtd}/size" ] && [ -r "/sys/class/mtd/mtd${umtd}/erasesize" ]; then
+ 		upart_sz="$(cat "/sys/class/mtd/mtd${umtd}/size" 2>/dev/null)"
+-		if [ -n "$upart_sz" ] && [ "$((rsz))" -gt "$((upart_sz))" ]; then
++		peb_sz="$(cat "/sys/class/mtd/mtd${umtd}/erasesize" 2>/dev/null)"
++		ws="$(cat "/sys/class/mtd/mtd${umtd}/writesize" 2>/dev/null || echo 2048)"
++		if [ -n "$upart_sz" ] && [ -n "$peb_sz" ] && [ "$((peb_sz))" -gt 0 ]; then
++			total_peb=$(( upart_sz / peb_sz ))
++			leb_sz=$(( peb_sz - 2 * ws ))
++			bad_rsvd=$(( (total_peb / 1024) * 20 ))
++			[ "$bad_rsvd" -ge 40 ] || bad_rsvd=40
++			# 4 internal/layout PEBs + bad-block reserve + keep >=1 LEB for rootfs_data.
++			max_bytes=$(( (total_peb - 4 - bad_rsvd - 1) * leb_sz ))
++			if [ "$max_bytes" -le 0 ] || [ "$((rsz))" -gt "$max_bytes" ]; then
++				rm -f "$ktmp"
++				v "rootfs ($rsz bytes) exceeds UBI usable capacity ($max_bytes bytes); flash untouched"
++				return 1
++			fi
++		elif [ -n "$upart_sz" ] && [ "$((rsz))" -gt "$((upart_sz))" ]; then
+ 			rm -f "$ktmp"
+ 			v "rootfs ($rsz bytes) exceeds ubi partition ($upart_sz bytes); flash untouched"
+ 			return 1
+@@ -1326,7 +1350,10 @@ zte_f7005_do_upgrade() {
+ 	rm -f "$ktmp"
+ 
+ 	# Create full-capacity rootfs_data and leave the config backup for first boot.
+-	zte_shared_ubi_prepare_overlay "$ubidev"
++	if ! zte_shared_ubi_prepare_overlay "$ubidev"; then
++		v "failed to prepare rootfs_data/configuration backup on $ubidev"
++		return 1
++	fi
+ 	sync
+ 	return 0
+ }
+@@ -1390,6 +1417,7 @@ platform_do_upgrade() {
+ 						return 1
+ 					}
+ 				elif [ "$(zte_board_name)" = "zte,f7005mv3" ] || [ "$(zte_board_name)" = "zte,zxhn-f7005mv3" ]; then
++					UPGRADE_STOP_ON_ERROR=1
+ 					zte_f7005_do_upgrade "$1" || {
+ 						v "ZTE F7005MV3 firmware flash failed"
+ 						return 1
+diff --git a/target/linux/zte/zx279133/base-files/lib/preinit/05_zte_ubi_overlay_prepare b/target/linux/zte/zx279133/base-files/lib/preinit/05_zte_ubi_overlay_prepare
+index 316c60f9..8ed69113 100644
+--- a/target/linux/zte/zx279133/base-files/lib/preinit/05_zte_ubi_overlay_prepare
++++ b/target/linux/zte/zx279133/base-files/lib/preinit/05_zte_ubi_overlay_prepare
+@@ -195,7 +195,7 @@ do_zte_ubi_overlay_prepare() {
+ 	# Never fall through to destructive ubiformat/flash_erase/ubirmvol on
+ 	# shared-UBI boards whose permanent SquashFS rootfs resides inside `ubi`.
+ 	case "$board" in
+-		zte,g100s-17n3|zte,zxen-g100s-17n3|zte,g100p-17n3-256m|zte,g100p-17n6|zte,f7005mv3|zte,f7015tv3|zte,zxhn-f7015tv3|zte,zx279133-sr1010-max|zte,g7615|zte,g7615-cu|zte,g7615-ct)
++		zte,g100s-17n3|zte,zxen-g100s-17n3|zte,g100p-17n3-256m|zte,g100p-17n6|zte,f7005mv3|zte,zxhn-f7005mv3|zte,f7015tv3|zte,zxhn-f7015tv3|zte,zx279133-sr1010-max|zte,g7615|zte,g7615-cu|zte,g7615-ct)
+ 			echo "zx279133-preinit: shared-UBI board $board without visible rootfs volume; refusing destructive recovery" > /dev/kmsg
+ 			zte_ubi_ensure_nodes
+ 			return 0
+-- 
+2.50.1 (Apple Git-155)
+

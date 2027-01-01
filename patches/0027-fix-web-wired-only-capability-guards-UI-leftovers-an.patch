@@ -1,0 +1,611 @@
+From 2da07e7ed76cd226db01db3d88363f316512256a Mon Sep 17 00:00:00 2001
+From: qqwqtzd <4132061+qqwqtzd@users.noreply.github.com>
+Date: Fri, 1 Jan 2027 10:19:28 +0800
+Subject: [PATCH 27/27] fix(web): wired-only capability guards, UI leftovers
+ and navigation
+
+---
+ package/zte/ferro-web/src/lib/router.js       |  5 ++
+ package/zte/ferro-web/src/shell/app-shell.js  | 28 +++++--
+ .../zte/ferro-web/src/views/clients/index.js  |  8 +-
+ package/zte/ferro-web/src/views/lab/index.js  |  4 +-
+ .../zte/ferro-web/src/views/overview/index.js |  8 +-
+ .../zte/ferro-web/src/views/system/index.js   | 20 ++---
+ .../zte/ferro-web/src/views/system/setup.js   | 73 +++++++++++--------
+ .../src/views/traffic/iface-limits.js         |  2 +
+ .../zte/ferro-web/src/views/traffic/index.js  |  6 +-
+ .../zte/ferro-web/src/views/wan/interfaces.js | 11 ++-
+ .../zte/ferro-web/src/views/wan/multiwan.js   |  9 ++-
+ .../ferro-web/src/views/wan/pon-oem-extras.js | 14 ++--
+ package/zte/ferro-web/src/views/wan/pon.js    |  2 +-
+ .../zte/ferro-web/src/views/wan/port-vlan.js  |  5 +-
+ 14 files changed, 123 insertions(+), 72 deletions(-)
+
+diff --git a/package/zte/ferro-web/src/lib/router.js b/package/zte/ferro-web/src/lib/router.js
+index 127e80af..fa2777b6 100644
+--- a/package/zte/ferro-web/src/lib/router.js
++++ b/package/zte/ferro-web/src/lib/router.js
+@@ -499,6 +499,11 @@ function renderFallbackView(domainMeta, subRoute, err) {
+ 
+ export async function renderDomainRoute(ctx, domainKey, subRoute) {
+   const meta = findDomain(domainKey);
++  const caps = ctx?.store?.getState?.()?.capabilities || ctx?.board?.capabilities || null;
++  if (!isSubVisibleForCaps(`${domainKey}/${subRoute || meta.defaultSub}`, caps)) {
++    ctx?.store?.navigate?.('overview');
++    return h('div', { class: 'stack' }, renderCard('当前机型不支持此功能', renderAlert('info', '已返回运行总览', '该页面依赖本机型未配备的硬件（如 Wi‑Fi / FTTR）。')));
++  }
+   const loader = VIEW_LOADERS[meta.key];
+   if (!loader) {
+     return renderFallbackView(meta, subRoute, new Error(`Unknown domain: ${domainKey}`));
+diff --git a/package/zte/ferro-web/src/shell/app-shell.js b/package/zte/ferro-web/src/shell/app-shell.js
+index 7818015d..c6a50b5b 100644
+--- a/package/zte/ferro-web/src/shell/app-shell.js
++++ b/package/zte/ferro-web/src/shell/app-shell.js
+@@ -119,7 +119,10 @@ function resolveGatewayHost(st) {
+ 
+ function extractBoardIdentity(state) {
+   const ov = state.overview || {};
+-  const cap = state.capabilities || {};
++  const liveCap = state.capabilities && typeof state.capabilities === 'object' && Object.keys(state.capabilities).length ? state.capabilities : null;
++  // Fall back to /api/overview's board capabilities; never use a truthy `{}` that
++  // makes `has_wifi !== false` accidentally treat wired-only boards as Wi-Fi capable.
++  const cap = liveCap || (ov.board && typeof ov.board === 'object' ? ov.board : {});
+   const hl = state.health || {};
+   const ok = (...xs) => xs.map((v) => String(v || '').trim()).find((s) => s && s !== 'unknown') || '';
+   const compatible = ok(ov.compatible, cap.compatible, hl.compatible);
+@@ -146,6 +149,7 @@ export function mountAppShell({ rootEl, store, api, sse = null, onLoginSuccess,
+   let txDeadlineAtMs = 0;
+   let txBannerKey = '';
+   let lastSyncedTxRef = null;
++  let lastCapsSig = '';
+   let txExpireRefreshSent = false;
+   let txPendingWaitUsed = false;
+   let txWasPending = false;
+@@ -831,7 +835,7 @@ export function mountAppShell({ rootEl, store, api, sse = null, onLoginSuccess,
+       { id: 'sys', label: '系统与诊断' },
+     ];
+ 
+-    const caps = st.capabilities || st.overview?.capabilities || null;
++    const caps = st.capabilities || st.overview?.board || st.overview?.capabilities || null;
+     const nav = h('nav', { class: 'sb-nav' });
+     const visibleDomains = filterDomainsForCaps(caps);
+     for (const grp of groups) {
+@@ -958,7 +962,7 @@ export function mountAppShell({ rootEl, store, api, sse = null, onLoginSuccess,
+     if (!subnavHost) return;
+     clear(subnavHost);
+     const activeDomain = resolveSidebarDomain(st.route.domain, st.route.subRoute);
+-    const caps = st.capabilities || st.overview?.capabilities || null;
++    const caps = st.capabilities || st.overview?.board || st.overview?.capabilities || null;
+     const subItems = filterSubmenusForCaps(activeDomain, caps);
+     if (subItems.length <= 1) {
+       subnavHost.hidden = true;
+@@ -1002,7 +1006,7 @@ export function mountAppShell({ rootEl, store, api, sse = null, onLoginSuccess,
+     clear(dockHost);
+     dockClientCountEl = null;
+     const activeDomain = resolveSidebarDomain(st.route.domain, st.route.subRoute);
+-    const caps = st.capabilities || st.overview?.capabilities || null;
++    const caps = st.capabilities || st.overview?.board || st.overview?.capabilities || null;
+     const clientTotal = st.overview?.home?.clients?.total;
+     const hasWireless = !(caps?.has_wifi === false && caps?.has_fttr === false);
+     const coreTabs = [
+@@ -1066,7 +1070,7 @@ export function mountAppShell({ rootEl, store, api, sse = null, onLoginSuccess,
+     const activeDomain = resolveSidebarDomain(st.route.domain, st.route.subRoute);
+     const activeSub = resolveSidebarSubItem(st.route.domain, st.route.subRoute);
+     const activeSubRoute = activeSub ? activeSub.route : '';
+-    const caps = st.capabilities || st.overview?.capabilities || null;
++    const caps = st.capabilities || st.overview?.board || st.overview?.capabilities || null;
+     const subItems = filterSubmenusForCaps(activeDomain, caps);
+ 
+     const domainGrid = h(
+@@ -1852,7 +1856,7 @@ export function mountAppShell({ rootEl, store, api, sse = null, onLoginSuccess,
+     clear(cmdkHost);
+     if (!store.getState().cmdkOpen) return;
+     const stNow = store.getState();
+-    const allRoutes = getSearchableRoutes(stNow.capabilities || stNow.overview?.capabilities || null);
++    const allRoutes = getSearchableRoutes(stNow.capabilities || stNow.overview?.board || stNow.overview?.capabilities || null);
+     const listEl = h('div', { class: 'cmdk-list' });
+     let currentHits = [];
+     let selectedIdx = 0;
+@@ -2498,6 +2502,7 @@ export function mountAppShell({ rootEl, store, api, sse = null, onLoginSuccess,
+       if (st.cmdkOpen) store.setCmdkOpen(false);
+       if (otaProbeTimer) { clearTimeout(otaProbeTimer); otaProbeTimer = null; }
+       if (viewEnterTimer) { clearTimeout(viewEnterTimer); viewEnterTimer = null; }
++      lastCapsSig = '';
+       passwordStatusProbed = false;
+       passwordPromptShown = false;
+       setupStatusProbed = false;
+@@ -2518,8 +2523,15 @@ export function mountAppShell({ rootEl, store, api, sse = null, onLoginSuccess,
+       return;
+     }
+     const wasUnmounted = !shellMounted;
++    const boardNow = extractBoardIdentity(st).capabilities || {};
++    const capsSig = [
++      boardNow.has_wifi, boardNow.has_fttr, boardNow.has_pon, boardNow.has_usb,
++      boardNow.has_sfp_combo, Array.isArray(boardNow.lan_ifnames) ? boardNow.lan_ifnames.join(',') : '',
++    ].join('|');
++    const capsChanged = shellMounted && lastCapsSig !== '' && capsSig !== lastCapsSig;
++    lastCapsSig = capsSig;
+     ensureShellDom();
+-    if (wasUnmounted || changed.some((k) => ['route', 'capabilities', 'mobileNavOpen', 'theme', 'auth'].includes(k))) {
++    if (wasUnmounted || capsChanged || changed.some((k) => ['route', 'capabilities', 'mobileNavOpen', 'theme', 'auth'].includes(k))) {
+       renderSidebar();
+     } else if (changed.some((k) => k === 'overview' || k === 'health')) {
+       patchSidebarLive(st);
+@@ -2535,7 +2547,7 @@ export function mountAppShell({ rootEl, store, api, sse = null, onLoginSuccess,
+     if (wasUnmounted || changed.includes('cmdkOpen')) renderCmdk();
+     if (wasUnmounted || changed.some((k) => ['networkAlerts', 'overview', 'viewMode'].includes(k))) renderNetworkAlerts();
+     if (wasUnmounted || changed.includes('toasts')) renderToasts();
+-    if (wasUnmounted || changed.includes('route')) {
++    if (wasUnmounted || changed.includes('route') || capsChanged) {
+       renderActiveView(true);
+     }
+     if (wasUnmounted || changed.includes('auth')) {
+diff --git a/package/zte/ferro-web/src/views/clients/index.js b/package/zte/ferro-web/src/views/clients/index.js
+index 088de75d..3c80ed1a 100644
+--- a/package/zte/ferro-web/src/views/clients/index.js
++++ b/package/zte/ferro-web/src/views/clients/index.js
+@@ -1183,7 +1183,7 @@ function openClientDrawer(ctx, s, mac, initTab, onRef, onClose) {
+         el('div', 'row', c.blocked ? bdg('danger', '已拉黑') : bdg(c.online === false ? 'muted' : 'ok', c.online === false ? '离线' : '在线'), limBdg(c))
+       ),
+       el('div', 'cli-drw-kpis',
+-        el('div', 'metric-cell', el('span', 't-micro t-muted', '接入频段'), el('strong', 't-sub', c.online === false ? accLbl(c) : bm.pillText), hint ? el('div', 'mono t-micro t-muted', hint) : null),
++        el('div', 'metric-cell', el('span', 't-micro t-muted', isWired(c) ? '接入端口' : '接入频段'), el('strong', 't-sub', c.online === false ? accLbl(c) : isWired(c) ? (cleanPort || cleanIface || '有线') : bm.pillText), hint ? el('div', 'mono t-micro t-muted', hint) : null),
+         el('div', 'metric-cell', el('span', 't-micro t-muted', '实时流量'), el('strong', 'mono t-sub', fmtLive(c)), hasSignal(c) ? el('div', 'row', renderSignalBars(c.signal_dbm)) : null),
+         el('div', 'metric-cell', el('span', 't-micro t-muted', '连接 / 加速'), el('strong', 'mono t-sub', `${c.active_conns || 0} / ${c.hw_offload_conns || 0}`), c.conn_limit_rule ? el('div', 'mono t-micro t-muted', `上限 ${c.conn_limit_rule.max_conns}`) : null)
+       )
+@@ -1255,10 +1255,10 @@ function openClientDrawer(ctx, s, mac, initTab, onRef, onClose) {
+         ...(srcLbl ? [['识别来源', `${srcLbl}${c.randomized_mac ? ' · 随机 MAC' : ''}`, 0]] : (c.randomized_mac ? [['MAC 类型', '随机隐私 MAC', 0]] : [])),
+         ...(isMeshNode(c) ? [['节点类型', isFttrNode(c) ? 'FTTR 从光猫' : 'Mesh 子节点', 0]] : []),
+         ...(cleanPort ? [['端口 / 链路', cleanPort, 1]] : []),
+-        ...(clientBand(c) ? [[c.online === false ? '上次频段' : '频段', clientBand(c), 1]] : []),
+-        ...(clientStandard(c) ? [[c.online === false ? '上次无线协议' : '无线协议', clientStandard(c), 1]] : []),
++        ...(!isWired(c) && clientBand(c) ? [[c.online === false ? '上次频段' : '频段', clientBand(c), 1]] : []),
++        ...(!isWired(c) && clientStandard(c) ? [[c.online === false ? '上次无线协议' : '无线协议', clientStandard(c), 1]] : []),
+         ...(c.via_mesh && c.mesh_node ? [['所属 Mesh 节点', c.mesh_node, 1]] : []),
+-        ['无线信号', c.online === false ? '已离线' : hasSignal(c) ? `${c.signal_dbm} dBm${c.noise_dbm != null ? ` · 底噪 ${c.noise_dbm} dBm` : ''}${c.snr != null ? ` · SNR ${c.snr} dB` : ''}` : isWifi(c) ? '已关联' : isWired(c) ? '有线直连' : '--', 0],
++        ...(!isWired(c) || hasSignal(c) ? [['无线信号', c.online === false ? '已离线' : hasSignal(c) ? `${c.signal_dbm} dBm${c.noise_dbm != null ? ` · 底噪 ${c.noise_dbm} dBm` : ''}${c.snr != null ? ` · SNR ${c.snr} dB` : ''}` : isWifi(c) ? '已关联' : '--', 0]] : []),
+         ['限速槽位', c.hw_slot_index != null ? `#${c.hw_slot_index}` : isLim(c) ? '待同步' : '未占用', 1],
+         ['租约剩余', c.lease_expiry > 0 ? fmtDuration(Math.max(0, c.lease_expiry - Math.floor(Date.now() / 1000))) : '--', 1],
+       ];
+diff --git a/package/zte/ferro-web/src/views/lab/index.js b/package/zte/ferro-web/src/views/lab/index.js
+index a37779c5..6bbedc53 100644
+--- a/package/zte/ferro-web/src/views/lab/index.js
++++ b/package/zte/ferro-web/src/views/lab/index.js
+@@ -348,7 +348,7 @@ function buildHwDiag(ctx, st, act) {
+   const hw = hm.wifi || {};
+   const hp = hm.pon || {};
+   const bid = String(diag?.board_id || ov?.board_id || ctx.board?.board_id || '').toLowerCase();
+-  const hasWifi = (ctx.board?.capabilities?.has_wifi ?? ov?.capabilities?.has_wifi) !== false;
++  const hasWifi = (ctx.board?.capabilities?.has_wifi ?? ov?.board?.has_wifi ?? ov?.capabilities?.has_wifi) !== false;
+   const model = hm.device?.model || ctx.board?.model || (bid ? bid.toUpperCase() : 'FerroOS');
+   const wChip = hasWifi ? (diag?.wifi_chipset || chipOf(bid)) : '纯有线（无 Wi-Fi）';
+   const hasZx = !NO_ZX.has(bid);
+@@ -403,7 +403,7 @@ function buildHwDiag(ctx, st, act) {
+   const tW24 = num(ht.wifi24_c, sl.temp_wifi24_c);
+   const tOpt = num(ht.optical_c, hp.temp_c);
+   const ponOpt = optMeta(hp.rx_dbm);
+-  const hasPon = (ctx.board?.capabilities?.has_pon ?? ov?.capabilities?.has_pon) !== false;
++  const hasPon = (ctx.board?.capabilities?.has_pon ?? ov?.board?.has_pon ?? ov?.capabilities?.has_pon) !== false;
+ 
+   const bands = arr(wl.bands);
+   const radios = arr(rad?.radios);
+diff --git a/package/zte/ferro-web/src/views/overview/index.js b/package/zte/ferro-web/src/views/overview/index.js
+index 35ca1b32..6a5fcb9f 100644
+--- a/package/zte/ferro-web/src/views/overview/index.js
++++ b/package/zte/ferro-web/src/views/overview/index.js
+@@ -444,7 +444,7 @@ function portSpeed(p) {
+ 
+ function buildPorts(ctx, ov, fttr) {
+   const home = ov?.home || {}, npu = home.npu || {}, pon = home.pon || {};
+-  const caps = ctx?.board?.capabilities || ov?.capabilities || {};
++  const caps = ctx?.board?.capabilities || ov?.board || ov?.capabilities || {};
+   const raw = Array.isArray(home.ports) && home.ports.length ? home.ports : Array.isArray(ov?.npu_live?.ports) && ov.npu_live.ports.length ? ov.npu_live.ports : [];
+   const by = Object.create(null);
+   for (const p of raw) if (p?.name) by[String(p.name).toLowerCase()] = p;
+@@ -589,7 +589,7 @@ function openHealthAuditModal(ctx, ov, clients, verdict) {
+   const rtt = probeRtt(wan.rtt_ms);
+   const on = Array.isArray(clients) ? clients.filter((c) => c && c.online !== false) : [];
+   const wc = on.length ? on.filter(isWifi).length : +(home.clients?.wireless ?? m.npu.wifi?.stas ?? 0);
+-  const hasWifi = (ctx?.board?.capabilities?.has_wifi ?? ov?.capabilities?.has_wifi) !== false;
++  const hasWifi = (ctx?.board?.capabilities?.has_wifi ?? ov?.board?.has_wifi ?? ov?.capabilities?.has_wifi) !== false;
+ 
+   const items = [];
+   const push = (title, score, max, tone, status, detail, route) => items.push({ title, score, max, tone, status, detail, route });
+@@ -1100,7 +1100,7 @@ function createTopologyCtrl(ctx, getOv, getClients, getRadar, getWanIfaces) {
+ 
+   function update(ov, clients, radarSt = getRadar?.(), wanIfaces = getWanIfaces?.()) {
+     circuits.update({ overview: ov, ...(wanIfaces ? { interfaces: wanIfaces } : {}) });
+-    const caps = ctx?.board?.capabilities || ov?.capabilities || {};
++    const caps = ctx?.board?.capabilities || ov?.board || ov?.capabilities || {};
+     const hasPon = caps.has_pon !== false;
+     const hasWifi = caps.has_wifi !== false;
+     txt(topoTitle, hasPon ? '光路拓扑' : '网络拓扑');
+@@ -1766,7 +1766,7 @@ function createWifiOverviewCtrl(ctx) {
+   );
+ 
+   function update(ov, clients, radiosData = cachedRadios, smartData = cachedSmartWifi) {
+-    const caps = ctx?.board?.capabilities || ov?.capabilities || {};
++    const caps = ctx?.board?.capabilities || ov?.board || ov?.capabilities || {};
+     const hasWifi = caps.has_wifi !== false;
+     card.hidden = !hasWifi;
+     if (!hasWifi) return;
+diff --git a/package/zte/ferro-web/src/views/system/index.js b/package/zte/ferro-web/src/views/system/index.js
+index 9cca06c6..063e6042 100644
+--- a/package/zte/ferro-web/src/views/system/index.js
++++ b/package/zte/ferro-web/src/views/system/index.js
+@@ -455,7 +455,7 @@ function panelLedSwitch(ctx, initial) {
+ 
+ function genCard(ctx, g, genErr, ota, reload, ledRow, onSaved) {
+   const dis = isRo(ctx) || Boolean(genErr);
+-  const hIn = h('input', { class: 'input mono', type: 'text', value: g.hostname, disabled: dis, placeholder: '如 FerroOS-G100S' });
++  const hIn = h('input', { class: 'input mono', type: 'text', value: g.hostname, disabled: dis, placeholder: '如 FerroOS' });
+   hIn.value = g.hostname;
+   const opts = TZS.some((o) => o.z === g.zonename) ? TZS : [{ z: g.zonename, t: g.timezone, l: `${g.zonename} (${g.timezone})` }, ...TZS];
+   const zSel = sel(
+@@ -815,7 +815,7 @@ function localFlashCard(ctx, ota, g) {
+       '确认刷写本地固件',
+       stk(
+         12,
+-        A('danger', '升级期间请勿断电', keep ? '将写入新固件并无损保留现有宽带、无线与防火墙配置，耗时约 90 秒。' : '将清空全部个人配置并恢复出厂默认，请确认已完成配置备份！'),
++        A('danger', '升级期间请勿断电', keep ? '将写入新固件并无损保留现有宽带、管理与防火墙配置，耗时约 90 秒。' : '将清空全部个人配置并恢复出厂默认，请确认已完成配置备份！'),
+         useForce ? A('warn', '已启用强制更新（跳过兼容性校验）', '后端仍会校验镜像为本机型的合法 sysupgrade 包且分区尺寸不越界；若预检仍不通过会被直接拦截。请自行承担风险。') : null,
+         eBox,
+         kv([
+@@ -872,7 +872,7 @@ function localFlashCard(ctx, ota, g) {
+       if (stg.test_output && String(stg.test_output).trim()) {
+         host.appendChild(h('pre', { class: 'code-block', style: { maxHeight: '100px' } }, String(stg.test_output).trim()));
+       }
+-      host.appendChild(swRow('保留当前配置', '保留宽带账号、Wi-Fi 密码、端口转发及插件配置', chk));
++      host.appendChild(swRow('保留当前配置', '保留宽带账号、管理密码、端口转发及插件配置', chk));
+       if (!ok) {
+         const fChk = h('input', { type: 'checkbox', class: 'apple-switch', checked: force, disabled: dis });
+         fChk.checked = force;
+@@ -1050,7 +1050,7 @@ function maintCard(ctx, nandRo) {
+             waitSec: 75,
+             prevBootId,
+             title: '正在恢复出厂设置并重启，请勿断电',
+-            detail: '全部自定义配置将被清空，并恢复至初始默认管理地址与无线名称。',
++            detail: '全部自定义配置将被清空，并恢复至初始默认管理地址。',
+           });
+         } catch (e) {
+           eH.appendChild(A('danger', '恢复出厂失败', errS(e)));
+@@ -1068,7 +1068,7 @@ function maintCard(ctx, nandRo) {
+     });
+     ctx.store.openModal(
+       '恢复出厂设置',
+-      stk(14, A('danger', '高风险不可逆操作', '将清空宽带拨号、无线密码、静态绑定、防火墙与已装插件配置并重启设备。'), eH, fld('请输入大写 RESET 解锁确认按钮', ph)),
++      stk(14, A('danger', '高风险不可逆操作', '将清空宽带拨号、管理密码、静态绑定、防火墙与已装插件配置并重启设备。'), eH, fld('请输入大写 RESET 解锁确认按钮', ph)),
+       mFoot(ctx, go)
+     );
+   };
+@@ -2399,7 +2399,7 @@ function archiveCard(ctx, nandRo, archiveUrl = '/api/system/backup/archive', res
+       '确认从备份恢复系统配置',
+       stk(
+         12,
+-        A('warn', '将覆盖现有配置并自动重启', '恢复内容包含宽带拨号、无线网络、静态绑定、防火墙规则、SSH 密钥与插件设置。'),
++        A('warn', '将覆盖现有配置并自动重启', '恢复内容包含宽带拨号、网络配置、静态绑定、防火墙规则、SSH 密钥与插件设置。'),
+         mE,
+         kv([
+           ['备份文件名', name, MN_B],
+@@ -2437,7 +2437,7 @@ function archiveCard(ctx, nandRo, archiveUrl = '/api/system/backup/archive', res
+           ? '当前闪存只读保护已开启，仅支持下载备份'
+           : locked
+             ? '回放只读模式已锁定恢复操作'
+-            : '包含宽带账号、Wi-Fi 密码、静态 DHCP 绑定、防火墙策略与插件配置，支持拖拽 .tar.gz 至此还原'
++            : '包含宽带账号、管理密码、静态 DHCP 绑定、防火墙策略与插件配置，支持拖拽 .tar.gz 至此还原'
+       )
+     ),
+     row(8, upBtn, dlBtn)
+@@ -2520,9 +2520,9 @@ function uciSummaryCard(ctx, bk, bE, reload) {
+       h(
+         'div',
+         { class: 'stat-grid' },
+-        S('受管配置模块', `${pkgCount} 个`, totalPkgBytes > 0 ? `/etc/config/* · 共 ${fmtBytes(totalPkgBytes)}` : '网络、无线、防火墙与服务配置', pkgCount > 0 ? 'ok' : 'neutral'),
++        S('受管配置模块', `${pkgCount} 个`, totalPkgBytes > 0 ? `/etc/config/* · 共 ${fmtBytes(totalPkgBytes)}` : '网络、防火墙与服务配置', pkgCount > 0 ? 'ok' : 'neutral'),
+         S('配置校验指纹', uciSha ? `${uciSha.slice(0, 12)}…` : '--', uciSha ? '用于核对当前生效配置一致性' : '待生成校验摘要', uciSha ? 'info' : 'neutral'),
+-        S('脱敏快照行数', `${lines} 行`, `${fmtBytes(snapBytes)} · 宽带与无线密码已隐藏保护`, 'ok')
++        S('脱敏快照行数', `${lines} 行`, `${fmtBytes(snapBytes)} · 宽带与管理密码已隐藏保护`, 'ok')
+       ),
+       pkgs.length
+         ? h(
+@@ -2689,7 +2689,7 @@ function netTxLedgerCard(ctx, led, lE, reload) {
+             'div',
+             { class: 'ledger-entry-main' },
+             row(6, B('muted', '暂无历史', true), h('span', { class: 't-body' }, lE ? '未获取账本数据' : '当前无历史变更记录')),
+-            h('span', { class: 't-caption t-muted' }, '修改关键网络、无线或防火墙设置时，系统将自动开启 90 秒防失联确认保护，误配断网可自动恢复。')
++            h('span', { class: 't-caption t-muted' }, '修改关键网络或防火墙设置时，系统将自动开启 90 秒防失联确认保护，误配断网可自动恢复。')
+           ),
+           sha ? h('span', { class: 't-micro t-sub-ink mono' }, sha.slice(0, 12)) : null
+         ),
+diff --git a/package/zte/ferro-web/src/views/system/setup.js b/package/zte/ferro-web/src/views/system/setup.js
+index 0e788dbb..6e56d14a 100644
+--- a/package/zte/ferro-web/src/views/system/setup.js
++++ b/package/zte/ferro-web/src/views/system/setup.js
+@@ -239,9 +239,16 @@ function heroBdgs(c = {}, hasWifi = true) {
+ 
+ export async function renderSetupWizardView(ctx) {
+   const { api, store } = ctx || {};
+-  const capsOf = () => ctx?.board?.capabilities || store?.getState?.()?.capabilities || {};
++  const capsOf = () => {
++    const live = store?.getState?.()?.capabilities;
++    if (live && typeof live === 'object' && Object.keys(live).length) return live;
++    const boardCaps = ctx?.board?.capabilities;
++    if (boardCaps && typeof boardCaps === 'object' && Object.keys(boardCaps).length) return boardCaps;
++    return {};
++  };
+   // Boards without Wi-Fi (e.g. ZTE F7005MV3) must never see or submit Wi-Fi / MLO steps.
+   let hasWifi = capsOf().has_wifi !== false;
++  let renderSteps = null;
+   const defaultForm = () => ({
+     ...DEF,
+     ...(hasWifi ? {} : { wifi_optimize: false, wifi_mlo: false, admin_same_as_wifi: false }),
+@@ -283,14 +290,17 @@ export async function renderSetupWizardView(ctx) {
+     if (!d || typeof d.has_wifi !== 'boolean') return;
+     const prev = hasWifi;
+     hasWifi = d.has_wifi;
+-    if (prev !== hasWifi && !st.dirty) {
+-      if (hasWifi) {
+-        st.f.admin_same_as_wifi = true;
+-      } else {
+-        st.f.wifi_optimize = false;
+-        st.f.wifi_mlo = false;
+-        st.f.admin_same_as_wifi = false;
++    if (prev !== hasWifi) {
++      if (!st.dirty) {
++        if (hasWifi) {
++          st.f.admin_same_as_wifi = true;
++        } else {
++          st.f.wifi_optimize = false;
++          st.f.wifi_mlo = false;
++          st.f.admin_same_as_wifi = false;
++        }
+       }
++      if (typeof renderSteps === 'function') renderSteps();
+     }
+   };
+   const isAdminPwEmpty = () => Boolean(store?.getState?.()?.auth?.passwordEmpty);
+@@ -351,28 +361,33 @@ export async function renderSetupWizardView(ctx) {
+     st.resResolved = true;
+   };
+ 
+-  const tabs = stepsFor(hasWifi).map(([id, title, hintTxt, icon]) => {
+-    const tick = renderForgeCheckSvg();
+-    const titleEl = h('strong', null, `${id}. ${title}`);
+-    const hintEl = dv('section-sub wizard-step-hint', hintTxt);
+-    const tab = h(
+-      'button',
+-      {
+-        type: 'button',
+-        role: 'tab',
+-        dataset: { step: id },
+-        onClick: () => {
+-          st.step = id;
+-          paint();
++  let tabs = [];
++  renderSteps = () => {
++    clearEl(steps);
++    tabs = stepsFor(hasWifi).map(([id, title, hintTxt, icon]) => {
++      const tick = renderForgeCheckSvg();
++      const titleEl = h('strong', null, `${id}. ${title}`);
++      const hintEl = dv('section-sub wizard-step-hint', hintTxt);
++      const tab = h(
++        'button',
++        {
++          type: 'button',
++          role: 'tab',
++          dataset: { step: id },
++          onClick: () => {
++            st.step = id;
++            paint();
++          },
+         },
+-      },
+-      h('span', { class: 'step-orb' }, renderUiIconSvg(icon, 16)),
+-      dv('wizard-step-copy', titleEl, hintEl),
+-      tick
+-    );
+-    steps.appendChild(tab);
+-    return { id, tab, tick, titleEl, hintEl };
+-  });
++        h('span', { class: 'step-orb' }, renderUiIconSvg(icon, 16)),
++        dv('wizard-step-copy', titleEl, hintEl),
++        tick
++      );
++      steps.appendChild(tab);
++      return { id, tab, tick, titleEl, hintEl };
++    });
++  };
++  renderSteps();
+ 
+   const set = (k, v, rd) => {
+     st.f[k] = v;
+diff --git a/package/zte/ferro-web/src/views/traffic/iface-limits.js b/package/zte/ferro-web/src/views/traffic/iface-limits.js
+index 58f08743..98613657 100644
+--- a/package/zte/ferro-web/src/views/traffic/iface-limits.js
++++ b/package/zte/ferro-web/src/views/traffic/iface-limits.js
+@@ -100,6 +100,7 @@ export async function renderIfaceLimitsPanel(ctx, readOnly = false) {
+   function snapshotDrafts() {
+     draftMap.clear();
+     for (const it of state.items) {
++      if (!hasWifi && it.kind === 'ssid') continue;
+       draftMap.set(it.ifname, { ...it });
+     }
+   }
+@@ -109,6 +110,7 @@ export async function renderIfaceLimitsPanel(ctx, readOnly = false) {
+     if (busy || readOnly) return;
+     const payloadItems = [];
+     for (const row of draftMap.values()) {
++      if (!hasWifi && row.kind === 'ssid') continue;
+       const check = validateIfaceLimitRow(row, state.maxMbps);
+       if (!check.ok) {
+         ctx.store?.toast?.(check.error, 'warn');
+diff --git a/package/zte/ferro-web/src/views/traffic/index.js b/package/zte/ferro-web/src/views/traffic/index.js
+index 01d59137..da3a5b8f 100644
+--- a/package/zte/ferro-web/src/views/traffic/index.js
++++ b/package/zte/ferro-web/src/views/traffic/index.js
+@@ -413,10 +413,10 @@ async function renderQosView(ctx, reload, readOnly = false) {
+     || sq0Chk.checked !== init.strict_q0 || ecnSel.value !== init.ecn
+   );
+ 
++  const scenarioDesc = (sc) => (qosHasWifi ? sc.desc : sc.desc.replaceAll('无线空口队列', '有线队列').replaceAll('无线调度', '有线调度'));
+   function sync() {
+     const sc = QOS_SCENARIOS.find((s) => s.id === scId) || QOS_SCENARIOS[0];
+-    const scDescText = qosHasWifi ? sc.desc : sc.desc.replaceAll('无线空口队列', '有线队列').replaceAll('无线调度', '有线调度');
+-    scDesc.title = scDescText;
++    scDesc.title = scenarioDesc(sc);
+     for (const [id, b] of scBtns) {
+       b.className = `scenario-pill ${id === scId ? 'active' : ''}`.trim();
+       b.setAttribute('aria-pressed', id === scId ? 'true' : 'false');
+@@ -479,7 +479,7 @@ async function renderQosView(ctx, reload, readOnly = false) {
+   }
+   for (const sc of QOS_SCENARIOS) {
+     scBtns.set(sc.id, h('button', {
+-      type: 'button', class: 'scenario-pill', title: sc.desc, disabled: readOnly,
++      type: 'button', class: 'scenario-pill', title: scenarioDesc(sc), disabled: readOnly,
+       onClick: () => {
+         scId = sc.id; enChk.checked = sc.enabled; arChk.checked = sc.autorate;
+         if (availCc.includes(sc.tcp_cc)) ccSel.value = sc.tcp_cc;
+diff --git a/package/zte/ferro-web/src/views/wan/interfaces.js b/package/zte/ferro-web/src/views/wan/interfaces.js
+index ec6791bb..4938d3c5 100644
+--- a/package/zte/ferro-web/src/views/wan/interfaces.js
++++ b/package/zte/ferro-web/src/views/wan/interfaces.js
+@@ -519,6 +519,11 @@ function openCreateModal(ctx, data, devices, onReload) {
+ function openDeviceModal(ctx, { mode = 'edit', dev = null, allDevs = [], onReload }) {
+   const isCreate = mode === 'create';
+   const dis = ctx.api.isReplayMode();
++  const capsOv = ctx?.store?.getState?.()?.capabilities || ctx?.board?.capabilities || {};
++  const deviceHasWifi = capsOv.has_wifi !== false;
++  const realLanPorts = Array.isArray(capsOv.lan_ifnames) && capsOv.lan_ifnames.length
++    ? capsOv.lan_ifnames.map((p) => String(p).toLowerCase())
++    : ['lan1', 'lan2', 'lan3', 'lan4'];
+   const baseType = isCreate ? 'bridge' : dev.type;
+   const isMgmtBridge = !isCreate && (dev.name === 'br-lan' || (dev.protected && dev.type === 'bridge'));
+   const lockVlanFilter = isMgmtBridge && !dev.vlan_filtering;
+@@ -591,7 +596,9 @@ function openDeviceModal(ctx, { mode = 'edit', dev = null, allDevs = [], onReloa
+     if (isMgmtBridge) {
+       const m = [...new Set([...selP, ...parseList(d.extra)])];
+       if (!m.length) warnHost.appendChild(renderAlert('danger', `禁止清空 ${dev.name}`, '至少须保留 1 个有效端口以防管理后台失联。'));
+-      else if (!m.some((p) => /^lan[1-5]$/i.test(p))) warnHost.appendChild(renderAlert('warn', '未保留有线 LAN 口', '保存后仅能通过 Wi-Fi 访问后台。'));
++      else if (!m.some((p) => realLanPorts.includes(String(p || '').toLowerCase()))) {
++        warnHost.appendChild(renderAlert('warn', '未保留有线 LAN 口', deviceHasWifi ? '保存后仅能通过 Wi-Fi 访问后台。' : '本机型无 Wi-Fi，保存后将无法通过局域网访问管理后台。'));
++      }
+       if (lockVlanFilter) {
+         warnHost.appendChild(renderAlert('info', '管理桥 VLAN 过滤保持关闭', '在完成管理 VLAN 校验前已锁定关闭，防止管理口失联。'));
+       }
+@@ -604,7 +611,7 @@ function openDeviceModal(ctx, { mode = 'edit', dev = null, allDevs = [], onReloa
+     if (t === 'bridge') {
+       const cands = candidatePhysicalPorts(allDevs, selP);
+       dynHost.appendChild(renderField(
+-        isCreate ? '网桥成员端口' : '网桥成员端口（仅编辑静态有线网口，无线热点自动挂载）',
++        isCreate ? '网桥成员端口' : (deviceHasWifi ? '网桥成员端口（仅编辑静态有线网口，无线热点自动挂载）' : '网桥成员端口（仅静态有线网口）'),
+         cands.length
+           ? h('div', { class: 'wan-port-check-grid' },
+             ...cands.map((p) => {
+diff --git a/package/zte/ferro-web/src/views/wan/multiwan.js b/package/zte/ferro-web/src/views/wan/multiwan.js
+index 8f684db8..989970e0 100644
+--- a/package/zte/ferro-web/src/views/wan/multiwan.js
++++ b/package/zte/ferro-web/src/views/wan/multiwan.js
+@@ -35,7 +35,7 @@ const LINE_RE = /^wan[A-Za-z0-9_]{0,12}$/;
+ const KA_RE = /^\d+(\s+\d+)?$/;
+ const DOM_RE = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/i;
+ 
+-const pLabel = (p) => (p === 'lan1' ? 'LAN1（2.5G 网口 / SFP 复用）' : String(p || 'lan1').toUpperCase());
++const pLabel = (p, hasSfp = false) => (p === 'lan1' ? (hasSfp ? 'LAN1（2.5G 光电复用）' : 'LAN1（2.5G 网口）') : String(p || 'lan1').toUpperCase());
+ const pShort = (p) => (p === 'lan1' ? 'LAN1 2.5G' : String(p || 'lan1').toUpperCase());
+ 
+ function splitDevVlan(line) {
+@@ -96,9 +96,10 @@ function openWanModeModal(ctx, target, wm, onReload) {
+ 
+   if (toBr) {
+     const mwHasWifi = (ctx?.board?.capabilities?.has_wifi ?? ctx?.store?.getState?.()?.capabilities?.has_wifi) !== false;
++    const mwHasSfp = (ctx?.board?.capabilities?.has_sfp_combo ?? ctx?.store?.getState?.()?.capabilities?.has_sfp_combo) === true;
+     body.appendChild(renderAlert('warn', '切换前请确认网线插孔',
+       `选中的桥接网口将移出局域网专供下级主路由拨号，请勿将当前管理电脑连接在该网口上。其余网口${mwHasWifi ? '与 Wi-Fi ' : ''}仍可通过 ${lanIp} 正常访问后台；原有宽带账号密码将安全保留。`));
+-    body.appendChild(renderField('桥接输出网口（连接下级主路由 WAN 口）', renderSelect(avail.length ? avail.map((p) => [p, pLabel(p)]) : [['', '无可用物理 LAN 口']], bPort, { disabled: dis || !avail.length, onChange: (e) => { bPort = e.target.value; } })));
++    body.appendChild(renderField('桥接输出网口（连接下级主路由 WAN 口）', renderSelect(avail.length ? avail.map((p) => [p, pLabel(p, mwHasSfp)]) : [['', '无可用物理 LAN 口']], bPort, { disabled: dis || !avail.length, onChange: (e) => { bPort = e.target.value; } })));
+     const vWrap = h('div', { class: 'stack', style: { gap: '8px' } });
+     const drawV = () => { clearEl(vWrap); for (const [id, t, d] of BRIDGE_VLANS) vWrap.appendChild(mkChoice(bVlan === id, dis, () => { bVlan = id; drawV(); }, t, d, '已选')); };
+     drawV();
+@@ -140,7 +141,9 @@ function openLineModal(ctx, { mode, line, physPorts, existingIds, onSaved }) {
+   const initProto = PROTOS.some(([v]) => v === line?.proto) ? line.proto : 'pppoe';
+   const nameIn = mkIn(isEdit ? line.logical_wan_id : nextLineName(existingIds), '如 wan2', isEdit || dis);
+   const protoSel = renderSelect(PROTOS, initProto, { disabled: dis });
+-  const devIn = mkIn(initDev.base, 'pon / lan5 / usb0', dis);
++  const wanCaps = ctx?.store?.getState?.()?.capabilities || ctx?.board?.capabilities || {};
++  const lanHints = Array.isArray(wanCaps.lan_ifnames) && wanCaps.lan_ifnames.length ? wanCaps.lan_ifnames.join(' / ') : 'lan1 / lan2 / lan3 / lan4';
++  const devIn = mkIn(initDev.base, `pon / ${lanHints} / usb0`, dis);
+   const vlanIn = mkIn(initDev.vlan > 0 ? initDev.vlan : '', '0 或留空无 VLAN', dis, { type: 'number', min: 0, max: 4094 });
+   const metricIn = mkIn(isEdit ? (line.metric ?? '') : Math.max(10, (existingIds.length + 1) * 10), '留空使用默认', dis, { type: 'number', min: 0, max: 65535 });
+   const userIn = mkIn(line?.username || '', '运营商宽带账号', dis);
+diff --git a/package/zte/ferro-web/src/views/wan/pon-oem-extras.js b/package/zte/ferro-web/src/views/wan/pon-oem-extras.js
+index 70eae369..320772ad 100644
+--- a/package/zte/ferro-web/src/views/wan/pon-oem-extras.js
++++ b/package/zte/ferro-web/src/views/wan/pon-oem-extras.js
+@@ -113,9 +113,13 @@ export async function renderUplinkWizardCard(ctx) {
+     const curMode = UPLINK_MODES.some((m) => m.id === d.mode) ? d.mode : 'single_pon';
+     let selMode = curMode;
+ 
++    const capsOv = ctx?.store?.getState?.()?.capabilities || ctx?.board?.capabilities || {};
++    const fallbackPorts = Array.isArray(capsOv.lan_ifnames) && capsOv.lan_ifnames.length
++      ? capsOv.lan_ifnames
++      : ['lan1', 'lan2', 'lan3', 'lan4'];
+     const candPorts = Array.isArray(d.candidate_lan_ports) && d.candidate_lan_ports.length
+-      ? d.candidate_lan_ports
+-      : ['lan1', 'lan2', 'lan3', 'lan4', 'lan5'];
++      ? d.candidate_lan_ports.filter((p) => fallbackPorts.includes(p))
++      : fallbackPorts;
+     const curLanPort = d.lan_port && candPorts.includes(d.lan_port) ? d.lan_port : candPorts[0];
+     const curLanProto = d.wan2_proto === 'pppoe' || (curMode === 'single_lan' && d.wan_proto === 'pppoe') ? 'pppoe' : 'dhcp';
+     const initPonW = Number.isFinite(Number(d.pon_weight)) && Number(d.pon_weight) >= 1 ? Number(d.pon_weight) : 50;
+@@ -253,9 +257,9 @@ export async function renderUplinkWizardCard(ctx) {
+     const summaryStrip = h('div', { class: 'grid-3' },
+       h('div', { class: 'metric-cell' },
+         h('span', { class: 't-micro t-muted' }, '当前上行主口 (WAN)'),
+-        h('strong', { class: 'mono t-body' }, `${d.wan_device || '--'} (${(d.wan_proto || '--').toUpperCase()})`),
+-        h('span', { class: 't-micro t-muted' }, d.saved_pon_device
+-          ? `已记忆光口配置 (${String(d.saved_pon_proto || 'pppoe').toUpperCase()})`
++        h('strong', { class: 'mono t-body' }, d.wan_device ? `${d.wan_device} (${(d.wan_proto || '--').toUpperCase()})` : '未配置 WAN'),
++        h('span', { class: 't-micro t-muted' }, (d.saved_pon_device && d.saved_pon_proto)
++          ? `已记忆光口配置 (${String(d.saved_pon_proto).toUpperCase()})`
+           : '默认使用内置光口上联')),
+       h('div', { class: 'metric-cell' },
+         h('span', { class: 't-micro t-muted' }, '第二上行口 (WAN2 / 多线)'),
+diff --git a/package/zte/ferro-web/src/views/wan/pon.js b/package/zte/ferro-web/src/views/wan/pon.js
+index 1799ea4f..b8205dcb 100644
+--- a/package/zte/ferro-web/src/views/wan/pon.js
++++ b/package/zte/ferro-web/src/views/wan/pon.js
+@@ -482,7 +482,7 @@ export async function renderPonTab(ctx, subRoute = '') {
+     const macIn = mkIn(cleanCli(pon.macaddr), facMac ? `出厂 MAC (${facMac})` : 'AA:BB:CC:11:22:33', dis);
+ 
+     const vendorIn = mkIn(cleanCli(pon.vendor_id), cleanCli(fac.vendor_id) || 'ZTEG', dis);
+-    const equipIn = mkIn(cleanCli(pon.equipment_id), shortEquip(fac.model) || 'G100S-17N3', dis);
++    const equipIn = mkIn(cleanCli(pon.equipment_id), shortEquip(fac.model) || 'F7005MV3', dis);
+     const hwIn = mkIn(cleanCli(pon.hardware_version), cleanCli(fac.hw_ver) || 'V1.0', dis);
+     const swAIn = mkIn(cleanCli(pon.software_version_a), 'V6.0.10P1N1', dis);
+     const swBIn = mkIn(cleanCli(pon.software_version_b), 'V6.0.10P1N1', dis);
+diff --git a/package/zte/ferro-web/src/views/wan/port-vlan.js b/package/zte/ferro-web/src/views/wan/port-vlan.js
+index 3c284998..d5f3b4e6 100644
+--- a/package/zte/ferro-web/src/views/wan/port-vlan.js
++++ b/package/zte/ferro-web/src/views/wan/port-vlan.js
+@@ -245,6 +245,7 @@ function computeSnapshotKey(data) {
+ export function createPortVlanCard(ctx, onApplied = null) {
+   const el = h('div', { class: 'stack wan-port-vlan' });
+   const dis = () => Boolean(ctx.api?.isReplayMode?.());
++  const hasWifi = (ctx?.board?.capabilities?.has_wifi ?? ctx?.store?.getState?.()?.capabilities?.has_wifi) !== false;
+ 
+   let loaded = false;
+   let loading = false;
+@@ -342,7 +343,9 @@ export function createPortVlanCard(ctx, onApplied = null) {
+       `管理口失联保护拦截（管理 VLAN ${draft.mgmt_vlan} 无 Untagged/PVID 端口）`,
+       h('div', { class: 'stack' },
+         h('div', null, '当前矩阵已移除管理 VLAN 上的全部未标记有线端口，直接应用可能导致有线网口无法访问管理后台。'),
+-        renderSwitchRow('强制提交当前配置', '我确认通过 Wi-Fi 或 Tagged 管理口操作（仍受 90 秒自动回滚保护）', riskyCb))
++        renderSwitchRow('强制提交当前配置', hasWifi
++          ? '我确认通过 Wi-Fi 或 Tagged 管理口操作（仍受 90 秒自动回滚保护）'
++          : '我确认通过另一台有线终端或 Tagged 管理口操作（本机型无 Wi-Fi；仍受 90 秒自动回滚保护，误操作将仅能依赖自动回滚恢复）', riskyCb))
+     ));
+   }
+ 
+-- 
+2.50.1 (Apple Git-155)
+

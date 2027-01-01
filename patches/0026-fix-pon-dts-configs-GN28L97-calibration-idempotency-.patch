@@ -1,0 +1,92 @@
+From db46e8799c0b19214e10047e5b66ebe051bea335 Mon Sep 17 00:00:00 2001
+From: qqwqtzd <4132061+qqwqtzd@users.noreply.github.com>
+Date: Fri, 1 Jan 2027 10:19:27 +0800
+Subject: [PATCH 26/27] fix(pon,dts,configs): GN28L97 calibration
+ idempotency/verify, OPP cap, thermal, VFAT/exFAT
+
+---
+ configs/ferroos-f7005mv3.defconfig                 |  2 ++
+ .../crates/zte-sqm-engine/src/pon_calibrate/mod.rs | 14 ++++++++++++--
+ .../arm64/boot/dts/zte/zx279133-zte-f7005mv3.dts   | 14 ++++++++++++++
+ 3 files changed, 28 insertions(+), 2 deletions(-)
+
+diff --git a/configs/ferroos-f7005mv3.defconfig b/configs/ferroos-f7005mv3.defconfig
+index 71b3aa41..3b03800c 100644
+--- a/configs/ferroos-f7005mv3.defconfig
++++ b/configs/ferroos-f7005mv3.defconfig
+@@ -247,6 +247,8 @@ CONFIG_PACKAGE_kmod-usb-core=y
+ CONFIG_PACKAGE_kmod-usb-ledtrig-usbport=y
+ CONFIG_PACKAGE_kmod-usb-storage=y
+ CONFIG_PACKAGE_kmod-usb-storage-uas=y
++CONFIG_PACKAGE_kmod-fs-vfat=y
++CONFIG_PACKAGE_kmod-fs-exfat=y
+ # CONFIG_PACKAGE_kmod-usb-storage-extras is not set
+ # CONFIG_PACKAGE_ksmbd-server is not set
+ # CONFIG_PACKAGE_kmod-fs-ksmbd is not set
+diff --git a/package/zte/zte-rs/crates/zte-sqm-engine/src/pon_calibrate/mod.rs b/package/zte/zte-rs/crates/zte-sqm-engine/src/pon_calibrate/mod.rs
+index 7a0455fa..0b739ae1 100644
+--- a/package/zte/zte-rs/crates/zte-sqm-engine/src/pon_calibrate/mod.rs
++++ b/package/zte/zte-rs/crates/zte-sqm-engine/src/pon_calibrate/mod.rs
+@@ -208,7 +208,15 @@ fn cmd_verify_bin(blob_path: &str) -> i32 {
+     } else {
+         match validate_bosa_1k_blob(blob_path, &data) {
+             Ok(v) => {
+-                let chip = if v.is_gn28l95 { "GN28L95" } else { "GN28L96" };
++                let chip = if v.is_gn28l95 {
++                    "GN28L95"
++                } else {
++                    let mut raw = [0u8; 7];
++                    if let Some(pn) = data.get(0x28..0x2f) {
++                        raw.copy_from_slice(pn);
++                    }
++                    i2c::gn28l96_chip_name_from_id(&raw).unwrap_or("GN28L96")
++                };
+                 let bytes = if v.is_gn28l95 {
+                     gn28l95_count_a2_writes()
+                 } else {
+@@ -253,7 +261,9 @@ fn run_bin_calib_file(
+                     zte_sys::pon::mode_name(requested_mode)
+                 );
+                 s.lines().any(|line| line == requested)
+-                    && s.lines().any(|line| line == "calib_chip=GN28L96")
++                    && s.lines().any(|line| {
++                        line == "calib_chip=GN28L96" || line == "calib_chip=GN28L97"
++                    })
+                     && s.lines().any(|line| {
+                         matches!(
+                             line,
+diff --git a/target/linux/zte/files/arch/arm64/boot/dts/zte/zx279133-zte-f7005mv3.dts b/target/linux/zte/files/arch/arm64/boot/dts/zte/zx279133-zte-f7005mv3.dts
+index 6a03994d..30bb4688 100644
+--- a/target/linux/zte/files/arch/arm64/boot/dts/zte/zx279133-zte-f7005mv3.dts
++++ b/target/linux/zte/files/arch/arm64/boot/dts/zte/zx279133-zte-f7005mv3.dts
+@@ -14,6 +14,7 @@
+ #include <dt-bindings/leds/common.h>
+ 
+ #include "zx279133-xgpon-onu.dtsi"
++#include "zx279133-zte-g100-thermal.dtsi"
+ 
+ / {
+ 	model = "ZTE ZXHN F7005MV3";
+@@ -145,6 +146,19 @@
+ 	pins = "p0-13";
+ };
+ 
++/* Cap CPU frequency ceiling at 1200 MHz (500..1200 MHz) matching FerroOS
++ * fixed-vcore-rail safety invariants; disable 1300/1400 MHz overclock OPPs
++ * before the cpufreq service starts. */
++&cpu_opp_table {
++	opp-1300000000 {
++		status = "disabled";
++	};
++
++	opp-1400000000 {
++		status = "disabled";
++	};
++};
++
+ /*
+  * F7005MV3 (vid=5) wires the GN28L96/GN28L97B optical management bus to SoC
+  * I2C1 pads p0-8 (gpio0.9 = SCL) / p0-9 (gpio0.10 = SDA) — verified by OEM
+-- 
+2.50.1 (Apple Git-155)
+

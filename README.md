@@ -81,7 +81,7 @@
 | `0001–0003` | 板级接线：`configs/ferroos-f7005mv3.defconfig`、`Device/zte_f7005mv3`、build‑matrix `zte-f7005mv3` target |
 | `0004–0008` | 运行时识别：`zte-hal`、`zte-ota`、`ferro-apid`、`ferro-migrate`、OTA manifest BoardSpec |
 | `0009–0013` | 文档、shadow 密码工具、PON 校准接受 GN28L97、DTS（`mdio0` pinctrl + LOS LED）、纯有线 UI |
-| `0014–0023` | 实机反馈修复：向导 / 网络 / 固件更新（OTA、sysupgrade、UBI）/ LED（含无 Wi‑Fi 板卡开关灯、USB 触发器恢复）/ 界面文案 |
+| `0014–0027` | 实机反馈修复：向导 / 网络 / 固件更新（OTA、sysupgrade、UBI 安全加固）/ LED / 界面文案 / 审计与 PON / DTS OPP 与热保护 / VFAT·exFAT |
 
 > 每条补丁的根因与验证写在 `patches/*.patch` 的提交正文里，`git log --oneline` 可看全貌。
 > 补丁基于上游 tag `v6.3.1` 用 `git format-patch` 生成，`scripts/validate-patches.sh` 负责重放验证。
