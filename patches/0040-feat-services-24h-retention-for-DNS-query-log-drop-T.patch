@@ -1,0 +1,259 @@
+From fb2e3b2700e842b197ebd817debfd135bb9314d2 Mon Sep 17 00:00:00 2001
+From: qqwqtzd <4132061+qqwqtzd@users.noreply.github.com>
+Date: Sat, 2 Jan 2027 03:30:07 +0800
+Subject: [PATCH] feat(services): 24h retention for DNS query log, drop
+ Top-domain hint (patch 0040)
+
+The dnsmasq query log lives on tmpfs (/tmp, 219 MiB).  At ~0.9 MB/h it
+would fill /tmp in ~10 days, so cap it inside the firmware instead of
+relying on a cron script:
+
+- dns_querylog.rs: trim_querylog_24h() keeps only the last 24 h of lines
+  (timestamp based, handles the Dec->Jan month-anchor wrap, keeps lines
+  without a timestamp, hard-caps at 64 MiB); rewrites the file in place
+  (same inode, dnsmasq keeps appending - verified on device).  New
+  retention_tick() wrapper for the background loop.
+- server.rs: the 1 Hz unattended loop calls retention_tick() every
+  30 min (dead-reckoned from monotonic elapsed seconds, sysroot-safe).
+- ferro-web: drop the Top-domain hint line from the DNS query log stat
+  block (user request).
+- mod.rs: make dns_querylog crate-visible for the loop.
+
+Tests: 10/10 dns_querylog unit tests (adds retention window wrap, trim
+in place + no-op, missing/empty file); workspace cargo check clean.
+
+diff --git a/package/zte/ferro-web/src/views/services/index.js b/package/zte/ferro-web/src/views/services/index.js
+index f75598f..ea26bd5 100644
+--- a/package/zte/ferro-web/src/views/services/index.js
++++ b/package/zte/ferro-web/src/views/services/index.js
+@@ -740,8 +740,6 @@ function createDnsQueryLog(c, vs) {
+     setStat('查询总数', String(stats.queries_total ?? 0), `24h ${stats.last_24h_queries ?? 0}`);
+     setStat('A / AAAA / HTTPS', `${stats.a_queries ?? 0} / ${stats.aaaa_queries ?? 0} / ${stats.https_queries ?? 0}`);
+     setStat('应答 / 缓存', `${stats.reply_total ?? 0} / ${stats.cached_total ?? 0}`);
+-    const top = arr(stats.top_domains).slice(0, 6).map((x) => `${x.domain} ×${x.count}`).join(' · ');
+-    if (top) statRow.appendChild(el('div', 'hint', `Top 域名：${top}`));
+   }
+ 
+   function paintTable() {
+diff --git a/package/zte/zte-rs/crates/ferro-apid/src/domains_ops/dns_querylog.rs b/package/zte/zte-rs/crates/ferro-apid/src/domains_ops/dns_querylog.rs
+index 28281ca..8036ffa 100644
+--- a/package/zte/zte-rs/crates/ferro-apid/src/domains_ops/dns_querylog.rs
++++ b/package/zte/zte-rs/crates/ferro-apid/src/domains_ops/dns_querylog.rs
+@@ -19,7 +19,7 @@
+ 
+ use std::collections::{HashMap, VecDeque};
+ use std::fs::{self, File, OpenOptions};
+-use std::io::{BufRead, BufReader};
++use std::io::{BufRead, BufReader, Write};
+ use std::path::{Path, PathBuf};
+ 
+ use zte_sys::json::JsonWriter;
+@@ -124,6 +124,111 @@ fn log_path(sysroot: Option<&Path>) -> PathBuf {
+     resolve_in_sysroot(sysroot, DNS_QUERYLOG_FILE)
+ }
+ 
++/// Anchor of a raw dnsmasq log line (`Mon DD HH:MM:SS ...`), if present.
++fn line_anchor(line: &str) -> Option<u64> {
++    if line.len() < 15 {
++        return None;
++    }
++    ts_anchor(line.get(0..15)?)
++}
++
++/// True when `anchor` falls inside the 24 h retention window ending at `now`.
++/// Both values are `ts_anchor()` pseudo-seconds (`mon*31+day` based), so a
++/// Dec→Jan rollover looks ~372 days in the past and is corrected here.
++fn within_retention(now: u64, anchor: u64) -> bool {
++    const YEAR_WRAP: i64 = 372 * 86400;
++    let diff = now as i64 - anchor as i64;
++    if diff >= 0 {
++        (diff as u64) <= WINDOW_24H
++    } else if diff > -(WINDOW_24H as i64) {
++        // Slightly "in the future" (clock step / NTP correction): keep it.
++        true
++    } else {
++        let wrapped = diff + YEAR_WRAP;
++        wrapped >= 0 && (wrapped as u64) <= WINDOW_24H
++    }
++}
++
++/// Keep only the last 24 h of dnsmasq query log, rewriting the file **in place**
++/// (same inode, so dnsmasq keeps appending without a reload/restart; verified on
++/// device that truncate+write in place is safe).
++///
++/// `now_anchor` defaults to the newest timestamp in the file, which is the last
++/// line because dnsmasq appends chronologically — no wall-clock/timezone call
++/// needed.  Returns `(kept_lines, dropped_lines)`; `(0, 0)` when the file is
++/// missing or empty.
++pub fn trim_querylog_24h(path: &Path, now_anchor: Option<u64>) -> Result<(usize, usize), String> {
++    let meta = match fs::metadata(path) {
++        Ok(m) => m,
++        Err(_) => return Ok((0, 0)),
++    };
++    if meta.len() == 0 {
++        return Ok((0, 0));
++    }
++    let bytes = match fs::read(path) {
++        Ok(b) => b,
++        Err(_) => return Ok((0, 0)),
++    };
++    let text = String::from_utf8_lossy(&bytes);
++    let mut last_anchor = 0u64;
++    for line in text.lines() {
++        if let Some(a) = line_anchor(line) {
++            last_anchor = a;
++        }
++    }
++    let now = now_anchor.filter(|a| *a > 0).unwrap_or(last_anchor);
++    if now == 0 {
++        return Ok((0, 0));
++    }
++
++    let mut out = String::with_capacity(text.len());
++    let mut kept = 0usize;
++    let mut dropped = 0usize;
++    for line in text.lines() {
++        let keep = match line_anchor(line) {
++            Some(a) => within_retention(now, a),
++            None => true, // keep lines without a timestamp
++        };
++        if keep {
++            out.push_str(line);
++            out.push('\n');
++            kept += 1;
++        } else {
++            dropped += 1;
++        }
++    }
++    if dropped == 0 {
++        return Ok((kept, 0));
++    }
++
++    // Safety net: even within 24 h, never keep more than the hard cap.
++    if out.len() as u64 > MAX_LOG_BYTES {
++        let cap = (MAX_LOG_BYTES / 2) as usize;
++        let mut n = out.len().saturating_sub(cap);
++        while n < out.len() && !out.is_char_boundary(n) {
++            n += 1;
++        }
++        if let Some(pos) = out[n..].find('\n') {
++            n += pos + 1;
++        }
++        out = out.split_off(n);
++    }
++
++    let mut f = OpenOptions::new()
++        .write(true)
++        .truncate(true)
++        .open(path)
++        .map_err(|e| format!("trim open: {e}"))?;
++    f.write_all(out.as_bytes())
++        .map_err(|e| format!("trim write: {e}"))?;
++    Ok((kept, dropped))
++}
++
++/// Periodic retention tick for the background housekeeping loop.
++pub fn retention_tick(sysroot: Option<&Path>) {
++    let _ = trim_querylog_24h(&log_path(sysroot), None);
++}
++
+ /// Stream the log (oldest-first) and keep the newest `limit` matching rows.
+ fn collect_entries(
+     path: &Path,
+@@ -582,4 +687,59 @@ not a dnsmasq line at all
+         assert!(ts_anchor("garbage").is_none());
+         assert!(ts_anchor("Jan  1 21:48").is_none());
+     }
++
++    #[test]
++    fn retention_window_keeps_24h_across_new_year_wrap() {
++        // now = Jan 1 00:05, anchor = Dec 31 23:59 -> 6 minutes ago across the wrap.
++        let now = ts_anchor("Jan  1 00:05:00").unwrap();
++        let dec31 = ts_anchor("Dec 31 23:59:00").unwrap();
++        assert!(within_retention(now, dec31));
++        let dec30 = ts_anchor("Dec 30 23:59:00").unwrap();
++        assert!(!within_retention(now, dec30));
++        // Same-month: 23h59m old inside, 24h01m old outside.
++        let now2 = ts_anchor("Jan  2 12:00:00").unwrap();
++        assert!(within_retention(now2, ts_anchor("Jan  1 12:01:00").unwrap()));
++        assert!(!within_retention(now2, ts_anchor("Jan  1 11:59:00").unwrap()));
++        // Slightly "in the future" is kept (NTP step).
++        assert!(within_retention(now2, ts_anchor("Jan  2 12:00:30").unwrap()));
++    }
++
++    #[test]
++    fn trim_keeps_last_24h_in_place_and_preserves_untimestamped_lines() {
++        const LOG: &str = "Dec 31 23:00:00 dnsmasq[1]: 1 192.168.1.9/1 query[A] old-dec.example from 192.168.1.9\n\
++Jan  1 05:00:00 dnsmasq[1]: 2 192.168.1.9/1 query[A] keep-jan1.example from 192.168.1.9\n\
++started, version 2.93 cachesize 150\n\
++Jan  2 03:00:00 dnsmasq[1]: 3 192.168.1.9/1 query[A] keep-jan2.example from 192.168.1.9\n\
++Jan  2 03:10:00 dnsmasq[1]: 4 192.168.1.9/1 reply keep-jan2.example is 1.2.3.4\n";
++        let dir = std::env::temp_dir().join(format!("ferro-dnsql-trim-{}", std::process::id()));
++        let _ = fs::remove_dir_all(&dir);
++        fs::create_dir_all(&dir).unwrap();
++        let p = dir.join("dnsmasq-query.log");
++        fs::write(&p, LOG).unwrap();
++
++        let (kept, dropped) = trim_querylog_24h(&p, None).unwrap();
++        assert_eq!((kept, dropped), (4, 1), "4 kept (3 timestamped + 1 noise), 1 old dropped");
++        let after = fs::read_to_string(&p).unwrap();
++        assert!(!after.contains("old-dec.example"), "{after}");
++        assert!(after.contains("keep-jan1.example"));
++        assert!(after.contains("keep-jan2.example"));
++        assert!(after.contains("started, version 2.93"));
++
++        // Second call is a no-op: nothing older than 24h remains.
++        let (kept2, dropped2) = trim_querylog_24h(&p, None).unwrap();
++        assert_eq!((kept2, dropped2), (4, 0));
++        let _ = fs::remove_dir_all(&dir);
++    }
++
++    #[test]
++    fn trim_is_noop_for_missing_or_empty_file() {
++        let p = std::env::temp_dir().join("ferro-dnsql-trim-missing/none.log");
++        assert_eq!(trim_querylog_24h(&p, None).unwrap(), (0, 0));
++        let dir = std::env::temp_dir().join(format!("ferro-dnsql-trim-empty-{}", std::process::id()));
++        let _ = fs::create_dir_all(&dir);
++        let e = dir.join("empty.log");
++        fs::write(&e, "").unwrap();
++        assert_eq!(trim_querylog_24h(&e, None).unwrap(), (0, 0));
++        let _ = fs::remove_dir_all(&dir);
++    }
+ }
+diff --git a/package/zte/zte-rs/crates/ferro-apid/src/domains_ops/mod.rs b/package/zte/zte-rs/crates/ferro-apid/src/domains_ops/mod.rs
+index 0047b08..d99726e 100644
+--- a/package/zte/zte-rs/crates/ferro-apid/src/domains_ops/mod.rs
++++ b/package/zte/zte-rs/crates/ferro-apid/src/domains_ops/mod.rs
+@@ -17,7 +17,7 @@ mod lab;
+ pub(crate) mod npu;
+ mod security;
+ mod services;
+-mod dns_querylog;
++pub(crate) mod dns_querylog;
+ pub(crate) mod shared;
+ mod system;
+ 
+diff --git a/package/zte/zte-rs/crates/ferro-apid/src/server.rs b/package/zte/zte-rs/crates/ferro-apid/src/server.rs
+index ef21bc0..757bb03 100644
+--- a/package/zte/zte-rs/crates/ferro-apid/src/server.rs
++++ b/package/zte/zte-rs/crates/ferro-apid/src/server.rs
+@@ -840,6 +840,8 @@ fn run_unattended_blackbox_loop(shared: Arc<SharedState>) {
+     let mut last_tx_sig: Option<(String, String)> = None;
+     let loop_start_ms = monotonic_ms();
+     let mut next_discovery_sec = crate::device_id::DEVICE_DISCOVERY_INITIAL_DELAY_SECS;
++    // Patch 0039 follow-up: trim /tmp/dnsmasq-query.log to the last 24 h every 30 min.
++    let mut next_dnslog_trim_sec = 60u64;
+     let mut sig = lock.lock().unwrap();
+     while !sig.stopped && !shared.stop.load(Ordering::Acquire) {
+         let loop_wake_seq = sig.wake_seq;
+@@ -850,6 +852,10 @@ fn run_unattended_blackbox_loop(shared: Arc<SharedState>) {
+         if sysroot.is_none() {
+             let elapsed_sec = monotonic_ms().saturating_sub(loop_start_ms) / 1000;
+             maybe_spawn_ephemeral_device_discovery(&shared, elapsed_sec, &mut next_discovery_sec);
++            if elapsed_sec >= next_dnslog_trim_sec {
++                next_dnslog_trim_sec = elapsed_sec.saturating_add(1800);
++                crate::domains_ops::dns_querylog::retention_tick(sysroot);
++            }
+         }
+         crate::live_hw::sample_wan_throughput_tick(sysroot);
+         crate::traffic_stats::sample_tick(sysroot);
