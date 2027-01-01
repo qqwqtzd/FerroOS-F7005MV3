@@ -1,13 +1,8 @@
-From 9085eb47f1906e8987fee90a72d2b978dbf580e1 Mon Sep 17 00:00:00 2001
+From 1eac9b8c67f0963e07a1fa0ae94eb4bc3b6f8252 Mon Sep 17 00:00:00 2001
 From: qqwqtzd <4132061+qqwqtzd@users.noreply.github.com>
-Date: Fri, 1 Jan 2027 08:12:39 +0800
-Subject: [PATCH] fix(zte-core): restore non-UCI LED triggers and tolerate
- missing WLAN LED
+Date: Sat, 2 Jan 2027 04:01:28 +0800
+Subject: [PATCH 23/40] fix(zte-core): restore non-UCI LED triggers and tolerate  missing WLAN LED
 
----
- .../zte/zte-core/files/etc/init.d/ferro-led   | 46 ++++++++++++++++---
- tests/ferroos/test_panel_led.py               | 32 +++++++++++++
- 2 files changed, 72 insertions(+), 6 deletions(-)
 
 diff --git a/package/zte/zte-core/files/etc/init.d/ferro-led b/package/zte/zte-core/files/etc/init.d/ferro-led
 index eb78dc3c..724f1ebb 100755
@@ -132,5 +127,5 @@ index da8b6c05..0574c486 100644
  if __name__ == "__main__":
      unittest.main()
 -- 
-2.50.1 (Apple Git-155)
+2.56.1
 

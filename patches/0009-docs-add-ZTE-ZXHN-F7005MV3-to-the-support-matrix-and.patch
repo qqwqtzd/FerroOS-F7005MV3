@@ -1,24 +1,11 @@
-From 0dcb2b7131deda345e2fdde7ccd79d857e877b3d Mon Sep 17 00:00:00 2001
-From: FerroOS F7005MV3 Port <bot@example.invalid>
-Date: Thu, 31 Dec 2026 09:43:54 +0800
-Subject: [PATCH 09/15] docs: add ZTE ZXHN F7005MV3 to the support matrix and
- install guide
+From 7c6326ccb45ad58bd951779a205a4a0a1ab29143 Mon Sep 17 00:00:00 2001
+From: qqwqtzd <4132061+qqwqtzd@users.noreply.github.com>
+Date: Sat, 2 Jan 2027 03:44:40 +0800
+Subject: [PATCH 9/40] docs: add ZTE ZXHN F7005MV3 to the support matrix and  install guide
 
-- README-FERROOS.md / docs/SUPPORTED_DEVICES.md: new community-preview row
-  (ZX279133, 512M, 256M NAND, 1x2.5G + 3x1G, USB 3.0 + 2.0, no Wi-Fi/FTTR);
-  device counts 19 -> 20
-- docs/F7005MV3_INSTALL_ZH.md: 5-partition layout, factory backup, ZWRT ->
-  FerroOS sysupgrade path, stock -> bootweb/U-Boot env path, verification and
-  rescue notes
----
- README-FERROOS.md           |   9 +-
- docs/F7005MV3_INSTALL_ZH.md | 164 ++++++++++++++++++++++++++++++++++++
- docs/SUPPORTED_DEVICES.md   |   5 +-
- 3 files changed, 172 insertions(+), 6 deletions(-)
- create mode 100644 docs/F7005MV3_INSTALL_ZH.md
 
 diff --git a/README-FERROOS.md b/README-FERROOS.md
-index 05e3e84..f55d538 100644
+index 05e3e84b..f55d538b 100644
 --- a/README-FERROOS.md
 +++ b/README-FERROOS.md
 @@ -1,7 +1,7 @@
@@ -65,7 +52,7 @@ index 05e3e84..f55d538 100644
  - `.github/workflows/` — `ci-quality.yml`（含秘钥/SN/LOID/真实 MAC 零泄露扫描器）与 `build-matrix.yml`
 diff --git a/docs/F7005MV3_INSTALL_ZH.md b/docs/F7005MV3_INSTALL_ZH.md
 new file mode 100644
-index 0000000..3d7c1b6
+index 00000000..3d7c1b6c
 --- /dev/null
 +++ b/docs/F7005MV3_INSTALL_ZH.md
 @@ -0,0 +1,164 @@
@@ -234,7 +221,7 @@ index 0000000..3d7c1b6
 +- bootweb 是软件救砖：内核/rootfs 刷坏、sysupgrade 失败都能靠它重刷（§5-1）；
 +- 只要照脚本一步步来、先备份、先确认 bootweb 能进，再动 FerroOS，就全程用不到拆机手段。
 diff --git a/docs/SUPPORTED_DEVICES.md b/docs/SUPPORTED_DEVICES.md
-index e713edc..382b85b 100644
+index e713edc2..382b85b3 100644
 --- a/docs/SUPPORTED_DEVICES.md
 +++ b/docs/SUPPORTED_DEVICES.md
 @@ -1,4 +1,4 @@
@@ -261,5 +248,5 @@ index e713edc..382b85b 100644
  ---
  
 -- 
-2.50.1 (Apple Git-155)
+2.56.1
 

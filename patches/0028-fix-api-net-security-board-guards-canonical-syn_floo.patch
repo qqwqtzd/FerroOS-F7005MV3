@@ -1,29 +1,8 @@
-From afd926cca59b6765909ba9c06c953cc1271bb537 Mon Sep 17 00:00:00 2001
+From 175f12ebbc8110db92cac2b4b4db845a464dacf6 Mon Sep 17 00:00:00 2001
 From: qqwqtzd <4132061+qqwqtzd@users.noreply.github.com>
-Date: Fri, 1 Jan 2027 10:57:47 +0800
-Subject: [PATCH 28/29] fix(api,net,security): board guards, canonical
- syn_flood, safe tmp staging, FTTR/PON fixes
+Date: Sat, 2 Jan 2027 04:06:07 +0800
+Subject: [PATCH 28/40] fix(api,net,security): board guards, canonical  syn_flood, safe tmp staging, FTTR/PON fixes
 
----
- .../ferro-apid/src/app_store/catalog.rs       |  23 ++-
- .../crates/ferro-apid/src/app_store/proxy.rs  |   4 +
- .../ferro-apid/src/app_store/proxy/mihomo.rs  |   3 +
- .../zte-rs/crates/ferro-apid/src/backend.rs   |  25 +++-
- .../crates/ferro-apid/src/domains_net/mod.rs  |   2 +-
- .../crates/ferro-apid/src/domains_net/qos.rs  |  27 ++++
- .../ferro-apid/src/domains_net/wan/dial.rs    |  22 +++
- .../src/domains_net/wan/interfaces_set.rs     |  71 +++++++++
- .../ferro-apid/src/domains_net/wan/iptv.rs    |  42 +++++-
- .../ferro-apid/src/domains_ops/security.rs    | 135 +++++++++++++++++-
- .../ferro-apid/src/domains_ops/services.rs    |  52 +++++++
- .../src/domains_ops/system/backup.rs          |  53 +++++--
- .../zte-rs/crates/ferro-apid/src/pkg_mgr.rs   |  38 ++++-
- .../zte-rs/crates/ferro-apid/src/sec_guard.rs |  25 ++++
- .../ferro-apid/src/setup_wizard/optimize.rs   |  45 ++++++
- .../zte-rs/crates/ferro-apid/src/snapshot.rs  |   6 +-
- .../crates/ferro-apid/src/zmesh/actions.rs    |   9 ++
- .../crates/zte-pon-core/src/pon_shm/engine.rs |  65 ++++++---
- 18 files changed, 591 insertions(+), 56 deletions(-)
 
 diff --git a/package/zte/zte-rs/crates/ferro-apid/src/app_store/catalog.rs b/package/zte/zte-rs/crates/ferro-apid/src/app_store/catalog.rs
 index 04f38824..d6ca9414 100644
@@ -74,7 +53,7 @@ index 04f38824..d6ca9414 100644
          action.as_str(),
          "save" | "start" | "stop" | "restart" | "logout" | "logs" | "fetch_sub" | "install_mihomo"
 diff --git a/package/zte/zte-rs/crates/ferro-apid/src/app_store/proxy.rs b/package/zte/zte-rs/crates/ferro-apid/src/app_store/proxy.rs
-index 83ab05bf..63d5ef9c 100644
+index e303bfb1..3fd67a95 100644
 --- a/package/zte/zte-rs/crates/ferro-apid/src/app_store/proxy.rs
 +++ b/package/zte/zte-rs/crates/ferro-apid/src/app_store/proxy.rs
 @@ -3955,6 +3955,7 @@ mod tests {
@@ -85,7 +64,7 @@ index 83ab05bf..63d5ef9c 100644
      fn mihomo_metadata_retries_invalid_mirrors_then_uses_verified_release_paths() {
          fn mock(args: &[&str], _: usize, timeout: u64, label: &str) -> Result<Vec<u8>, String> {
              assert!(timeout > 0 && timeout <= 12_000);
-@@ -3989,6 +3990,7 @@ mod tests {
+@@ -3999,6 +4000,7 @@ mod tests {
      }
  
      #[test]
@@ -93,7 +72,7 @@ index 83ab05bf..63d5ef9c 100644
      fn mihomo_standard_arm64_beats_variants_and_rejects_mismatched_paths() {
          let json = r#"{"tag_name":"v1","assets":[
              {"name":"mihomo-linux-arm64-v1-with_gvisor.gz","browser_download_url":"https://github.com/MetaCubeX/mihomo/releases/download/v1/mihomo-linux-arm64-v1-with_gvisor.gz"},
-@@ -4003,6 +4005,7 @@ mod tests {
+@@ -4013,6 +4015,7 @@ mod tests {
      }
  
      #[test]
@@ -101,7 +80,7 @@ index 83ab05bf..63d5ef9c 100644
      fn proxy_sub_url_validation_ssrf_and_payload_checks() {
          // Valid Clash / Sing-box subscription URLs
          for ok in [
-@@ -4201,6 +4204,7 @@ mod tests {
+@@ -4217,6 +4220,7 @@ mod tests {
      }
  
      #[test]
@@ -110,7 +89,7 @@ index 83ab05bf..63d5ef9c 100644
          let digest = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
          let rel_json = format!(
 diff --git a/package/zte/zte-rs/crates/ferro-apid/src/app_store/proxy/mihomo.rs b/package/zte/zte-rs/crates/ferro-apid/src/app_store/proxy/mihomo.rs
-index c033432f..359423c5 100644
+index e7908e68..2e1465dc 100644
 --- a/package/zte/zte-rs/crates/ferro-apid/src/app_store/proxy/mihomo.rs
 +++ b/package/zte/zte-rs/crates/ferro-apid/src/app_store/proxy/mihomo.rs
 @@ -349,6 +349,7 @@ mod tests {
@@ -138,10 +117,10 @@ index c033432f..359423c5 100644
          let dir = make_sysroot("offline_rollback");
          let target = dir.join("usr/bin/mihomo");
 diff --git a/package/zte/zte-rs/crates/ferro-apid/src/backend.rs b/package/zte/zte-rs/crates/ferro-apid/src/backend.rs
-index 424af883..9e620706 100644
+index 0d0a806f..9c656a2b 100644
 --- a/package/zte/zte-rs/crates/ferro-apid/src/backend.rs
 +++ b/package/zte/zte-rs/crates/ferro-apid/src/backend.rs
-@@ -2684,17 +2684,21 @@ pub fn handle_fttr_status(sysroot: Option<&Path>, board: &BoardCapabilities) ->
+@@ -2894,17 +2894,21 @@ pub fn handle_fttr_status(sysroot: Option<&Path>, board: &BoardCapabilities) ->
  
      let now_ms = monotonic_ms();
      let receipt = Receipt5D {
@@ -169,7 +148,7 @@ index 424af883..9e620706 100644
          stage: if service_running && laser_on == Some(true) {
              ExecutionStage::Proven
          } else {
-@@ -3845,6 +3849,15 @@ pub fn handle_fttr_mib_get(
+@@ -4048,6 +4052,15 @@ pub fn handle_fttr_mib_get(
      board: &BoardCapabilities,
      request_id: &str,
  ) -> HttpResponse {
@@ -186,10 +165,10 @@ index 424af883..9e620706 100644
          None => 0,
          Some(raw) => {
 diff --git a/package/zte/zte-rs/crates/ferro-apid/src/domains_net/mod.rs b/package/zte/zte-rs/crates/ferro-apid/src/domains_net/mod.rs
-index 4e8dbd87..daed63d2 100644
+index da4e066c..a94513e9 100644
 --- a/package/zte/zte-rs/crates/ferro-apid/src/domains_net/mod.rs
 +++ b/package/zte/zte-rs/crates/ferro-apid/src/domains_net/mod.rs
-@@ -43,7 +43,7 @@ pub(crate) use pon::handle_wan_pon_set_with_sysroot;
+@@ -44,7 +44,7 @@ pub(crate) use pon::handle_wan_pon_set_with_sysroot;
  
  // ---- devices (6 pub(crate)) ----
  pub(crate) use devices::{
@@ -199,10 +178,10 @@ index 4e8dbd87..daed63d2 100644
  };
  
 diff --git a/package/zte/zte-rs/crates/ferro-apid/src/domains_net/qos.rs b/package/zte/zte-rs/crates/ferro-apid/src/domains_net/qos.rs
-index b8b45f37..ce23dcc8 100644
+index 4517a1e5..54e0bc5b 100644
 --- a/package/zte/zte-rs/crates/ferro-apid/src/domains_net/qos.rs
 +++ b/package/zte/zte-rs/crates/ferro-apid/src/domains_net/qos.rs
-@@ -1351,6 +1351,33 @@ pub fn handle_traffic_routing_set(
+@@ -1607,6 +1607,33 @@ pub fn handle_traffic_routing_set(
          .or_else(|| extract_json_string(body, "cidr"))
          .unwrap_or_else(|| "default".to_string());
  
@@ -270,7 +249,7 @@ index 680c0218..060a12e7 100644
          return HttpResponse::error_json(
              400,
 diff --git a/package/zte/zte-rs/crates/ferro-apid/src/domains_net/wan/interfaces_set.rs b/package/zte/zte-rs/crates/ferro-apid/src/domains_net/wan/interfaces_set.rs
-index ba4e6046..f76886f0 100644
+index 070be74b..bbb387e9 100644
 --- a/package/zte/zte-rs/crates/ferro-apid/src/domains_net/wan/interfaces_set.rs
 +++ b/package/zte/zte-rs/crates/ferro-apid/src/domains_net/wan/interfaces_set.rs
 @@ -30,6 +30,74 @@ use super::dial::{
@@ -829,7 +808,7 @@ index 365bea2b..d2816d9c 100644
          f.sync_all()?;
          fs::rename(&part_path, &restore_path)?;
 diff --git a/package/zte/zte-rs/crates/ferro-apid/src/pkg_mgr.rs b/package/zte/zte-rs/crates/ferro-apid/src/pkg_mgr.rs
-index 97e26478..7ff69240 100644
+index bd007e04..69ca3d59 100644
 --- a/package/zte/zte-rs/crates/ferro-apid/src/pkg_mgr.rs
 +++ b/package/zte/zte-rs/crates/ferro-apid/src/pkg_mgr.rs
 @@ -12,9 +12,11 @@
@@ -932,10 +911,10 @@ index b616a6a3..befb3999 100644
  
      let mut inet_snippet = render_inet_nft_snippet(&next, &caps, &lan_dev);
 diff --git a/package/zte/zte-rs/crates/ferro-apid/src/setup_wizard/optimize.rs b/package/zte/zte-rs/crates/ferro-apid/src/setup_wizard/optimize.rs
-index 4905c495..bff08778 100644
+index 52e8cd3e..822626d4 100644
 --- a/package/zte/zte-rs/crates/ferro-apid/src/setup_wizard/optimize.rs
 +++ b/package/zte/zte-rs/crates/ferro-apid/src/setup_wizard/optimize.rs
-@@ -650,6 +650,27 @@ pub fn handle_setup_optimize(
+@@ -663,6 +663,27 @@ pub fn handle_setup_optimize(
              let mut err_msg = String::new();
              let mut pon_turned_off = false;
              if live {
@@ -963,7 +942,7 @@ index 4905c495..bff08778 100644
                  let res = (|| -> Result<(), String> {
                      let _net_guard = crate::wan_mode::lock_network_write(None)?;
                      let mut net_pkg = ferro_common::uci::UciPackage::load(Path::new("/"), "network")
-@@ -719,6 +740,29 @@ pub fn handle_setup_optimize(
+@@ -732,6 +753,29 @@ pub fn handle_setup_optimize(
                          if ports.is_empty() {
                              return Err("无法移出最后一个局域网口，以免管理后台失联".to_string());
                          }
@@ -993,7 +972,7 @@ index 4905c495..bff08778 100644
                          let refs: Vec<&str> = ports.iter().map(String::as_str).collect();
                          net_pkg.set_list(bref, "ports", &refs);
                      }
-@@ -761,6 +805,7 @@ pub fn handle_setup_optimize(
+@@ -774,6 +818,7 @@ pub fn handle_setup_optimize(
                  } else {
                      need_network_reload = true;
                  }
@@ -1026,10 +1005,10 @@ index cd0a6e09..68941bd7 100644
          // OTA apply guard accepts *-sysupgrade.itb and rejects *-recovery.itb on FitblkSingleUbi
          let ota_ok = crate::backend::handle_ota_apply_guard(
 diff --git a/package/zte/zte-rs/crates/ferro-apid/src/zmesh/actions.rs b/package/zte/zte-rs/crates/ferro-apid/src/zmesh/actions.rs
-index f805eb9a..8ef7fefa 100644
+index 55b48caf..c00e1d50 100644
 --- a/package/zte/zte-rs/crates/ferro-apid/src/zmesh/actions.rs
 +++ b/package/zte/zte-rs/crates/ferro-apid/src/zmesh/actions.rs
-@@ -3174,6 +3174,15 @@ pub fn handle_wireless_mesh_post(
+@@ -3179,6 +3179,15 @@ pub fn handle_wireless_mesh_post(
      board: &BoardCapabilities,
      request_id: &str,
  ) -> HttpResponse {
@@ -1129,5 +1108,5 @@ index 0f6c3a92..3ddf20e2 100644
                  copy_str_to_buf(&mut pt.operstate, "absent");
                  pv.valid = false;
 -- 
-2.50.1 (Apple Git-155)
+2.56.1
 

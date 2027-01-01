@@ -1,16 +1,8 @@
-From 827e58829cc3d8ad9ce05d08f3b9a59e9ebea5d1 Mon Sep 17 00:00:00 2001
+From 6c448a1e58a155affd8cd49c4d94d67135a30772 Mon Sep 17 00:00:00 2001
 From: qqwqtzd <4132061+qqwqtzd@users.noreply.github.com>
-Date: Fri, 1 Jan 2027 11:11:30 +0800
-Subject: [PATCH 31/31] fix(upgrade,init,image): F7005 cross-board guard,
- tc/vfat packaging, listen bind, wifi-gate skip
+Date: Sat, 2 Jan 2027 04:09:23 +0800
+Subject: [PATCH 31/40] fix(upgrade,init,image): F7005 cross-board guard,  tc/vfat packaging, listen bind, wifi-gate skip
 
----
- configs/ferroos-f7005mv3.defconfig            |  3 ++-
- .../zte/zte-core/files/etc/init.d/ferro-apid  | 14 ++++++++---
- .../zte-core/files/etc/init.d/ferro-wifi-gate |  8 +++++++
- .../zte/base-files/lib/upgrade/platform.sh    | 23 +++++++++++++++++++
- target/linux/zte/image/pon-onus.mk            |  3 ++-
- 5 files changed, 46 insertions(+), 5 deletions(-)
 
 diff --git a/configs/ferroos-f7005mv3.defconfig b/configs/ferroos-f7005mv3.defconfig
 index 3b03800c..5c764b09 100644
@@ -149,7 +141,7 @@ index 9acc38a9..a783d84e 100644
  		v "sysupgrade tar integrity check failed; flash untouched"
  		return 1
 diff --git a/target/linux/zte/image/pon-onus.mk b/target/linux/zte/image/pon-onus.mk
-index f90efe5c..a24fc399 100644
+index 3741c2ae..c4b98f90 100644
 --- a/target/linux/zte/image/pon-onus.mk
 +++ b/target/linux/zte/image/pon-onus.mk
 @@ -173,7 +173,8 @@ define Device/zte_f7005mv3
@@ -163,5 +155,5 @@ index f90efe5c..a24fc399 100644
  endef
  TARGET_DEVICES += zte_f7005mv3
 -- 
-2.50.1 (Apple Git-155)
+2.56.1
 

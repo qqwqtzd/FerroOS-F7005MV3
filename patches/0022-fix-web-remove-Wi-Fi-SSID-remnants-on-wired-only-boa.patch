@@ -1,123 +1,110 @@
-From 37bb80e7e434a82a283c20a88043e58926bded63 Mon Sep 17 00:00:00 2001
+From 99c976fa18da0db4e42e3ad246e1ad378fdd0556 Mon Sep 17 00:00:00 2001
 From: qqwqtzd <4132061+qqwqtzd@users.noreply.github.com>
-Date: Fri, 1 Jan 2027 02:45:09 +0800
-Subject: [PATCH 22/22] fix(web): remove Wi-Fi/SSID remnants on wired-only
+Date: Sat, 2 Jan 2027 04:01:28 +0800
+Subject: [PATCH 22/40] fix(web): remove Wi-Fi/SSID remnants on wired-only  boards
  boards
 
----
- package/zte/ferro-web/src/views/overview/index.js     |  3 ++-
- .../zte/ferro-web/src/views/traffic/iface-limits.js   | 11 +++++++----
- package/zte/ferro-web/src/views/traffic/index.js      |  4 +++-
- package/zte/ferro-web/src/views/wan/iptv.js           |  8 ++++----
- 4 files changed, 16 insertions(+), 10 deletions(-)
 
-diff --git a/package/zte/ferro-web/src/views/overview/index.js b/package/zte/ferro-web/src/views/overview/index.js
-index 94826057..35ca1b32 100644
---- a/package/zte/ferro-web/src/views/overview/index.js
-+++ b/package/zte/ferro-web/src/views/overview/index.js
-@@ -1968,9 +1968,10 @@ function createOnlineClientsCtrl(ctx, onRefreshClients) {
-   let groups = Array.isArray(cachedGroups) ? cachedGroups : [];
-   let lastClients = null, lastOv = null;
+diff --git a/package/zte/ferro-web/src/views/overview/clients-card.js b/package/zte/ferro-web/src/views/overview/clients-card.js
+index e25c0608..72e95f24 100644
+--- a/package/zte/ferro-web/src/views/overview/clients-card.js
++++ b/package/zte/ferro-web/src/views/overview/clients-card.js
+@@ -79,8 +79,11 @@ export function createOnlineClientsCtrl(ctx, onRefreshClients) {
+   let lastClients = null, lastOv = null, lastSig = '';
+ 
    const fltBtns = new Map();
 +  const cliHasWifi = (ctx?.board?.capabilities?.has_wifi ?? ctx?.store?.getState?.()?.capabilities?.has_wifi) !== false;
    const fltBar = el('div', 'ov-cli-filters', ...[
-     ['all', '全部'],
--    ['mlo', 'MLO'],
+-    ['all', '全部'], ['mlo', 'MLO'], ['wired', '有线'],
++    ['all', '全部'],
 +    ...(cliHasWifi ? [['mlo', 'MLO']] : []),
-     ['wired', '有线'],
++    ['wired', '有线'],
    ].map(([id, label]) => {
      const b = btn(`ov-cli-flt${id === 'all' ? ' active' : ''}`, label, () => {
+       if (filterMode === id) return;
 diff --git a/package/zte/ferro-web/src/views/traffic/iface-limits.js b/package/zte/ferro-web/src/views/traffic/iface-limits.js
-index 4665bdec..58f08743 100644
+index ec82b106..0af259f5 100644
 --- a/package/zte/ferro-web/src/views/traffic/iface-limits.js
 +++ b/package/zte/ferro-web/src/views/traffic/iface-limits.js
-@@ -88,11 +88,12 @@ export async function renderIfaceLimitsPanel(ctx, readOnly = false) {
-     loadErr = String(err?.message || err);
-   }
- 
-+  const hasWifi = (ctx?.board?.capabilities?.has_wifi ?? ctx?.store?.getState?.()?.capabilities?.has_wifi) !== false;
-   let busy = false;
+@@ -92,7 +92,8 @@ export async function renderIfaceLimitsPanel(ctx, readOnly = false) {
    let dirty = false;
    const draftMap = new Map();
    const root = h('div', { class: 'stack iface-limits-wrap' });
 -  const grid = h('div', { class: 'dual-panel-grid grid-2' });
++  const hasWifi = (ctx?.board?.capabilities?.has_wifi ?? ctx?.store?.getState?.()?.capabilities?.has_wifi) !== false;
 +  const grid = h('div', { class: hasWifi ? 'dual-panel-grid grid-2' : 'stack' });
    const errBox = h('div', null);
    const footBar = h('div', { class: 'spread' });
  
-@@ -251,10 +252,12 @@ export async function renderIfaceLimitsPanel(ctx, readOnly = false) {
-       errBox.appendChild(renderAlert('warn', '读取接口限速状态失败', loadErr));
-     }
-     clearEl(grid);
--    grid.appendChild(renderSectionCard('按 SSID 限速', state.ssids, '当前未检测到可限速的无线热点接口'));
--    grid.appendChild(renderSectionCard('按物理网口限速', state.lanPorts, '当前未检测到可限速的物理 LAN 网口'));
-+    if (hasWifi) {
-+      grid.appendChild(renderSectionCard('按 SSID 限速', state.ssids, '当前未检测到可限速的无线热点接口'));
-+    }
-+    grid.appendChild(renderSectionCard(hasWifi ? '按物理网口限速' : '按网口限速', state.lanPorts, '当前未检测到可限速的物理 LAN 网口'));
-     clearEl(footBar);
--    footBar.appendChild(h('span', { class: 'hint' }, `范围 0–${state.maxMbps} Mbps（0 表示不限速），保存后同时应用于无线热点与物理网口并持久化`));
-+    footBar.appendChild(h('span', { class: 'hint' }, `范围 0–${state.maxMbps} Mbps（0 表示不限速），保存后同时应用于${hasWifi ? '无线热点与' : ''}物理网口并持久化`));
-     footBar.appendChild(renderButton(
-       busy ? '应用中…' : '保存限速规则',
-       'btn-primary',
-diff --git a/package/zte/ferro-web/src/views/traffic/index.js b/package/zte/ferro-web/src/views/traffic/index.js
-index 294e3e27..01d59137 100644
---- a/package/zte/ferro-web/src/views/traffic/index.js
-+++ b/package/zte/ferro-web/src/views/traffic/index.js
-@@ -659,9 +659,11 @@ async function renderQosTabbedView(ctx, reload, readOnly = false, subRoute = '')
-   async function paintTab() {
-     const my = ++seq;
-     clearEl(barHost);
-+    const tabCaps = ctx?.board?.capabilities || ctx?.store?.getState?.()?.capabilities || {};
-+    const hasWifiTab = tabCaps.has_wifi !== false;
-     barHost.appendChild(symTabs([
-       { id: 'sqm', label: '智能流控与 NPU 队列' },
--      { id: 'iface', label: '按 SSID / 网口限速' },
-+      { id: 'iface', label: hasWifiTab ? '按 SSID / 网口限速' : '按网口限速' },
-     ], curTab, (id) => {
-       if (id !== curTab) {
-         curTab = vs.qosTab = id;
-diff --git a/package/zte/ferro-web/src/views/wan/iptv.js b/package/zte/ferro-web/src/views/wan/iptv.js
-index 7b3633e4..0ad00db5 100644
---- a/package/zte/ferro-web/src/views/wan/iptv.js
-+++ b/package/zte/ferro-web/src/views/wan/iptv.js
-@@ -37,7 +37,7 @@ const MODE_CARDS = [
-     id: 'ipoe_wan_only',
+@@ -247,15 +248,15 @@ export async function renderIfaceLimitsPanel(ctx, readOnly = false) {
+ 
+   function paint() {
+     patchChildren(errBox, loadErr ? [renderAlert('warn', '读取接口限速状态失败', loadErr)] : []);
+-    const ssidCard = renderSectionCard('按 SSID 限速', state.ssids, '当前未检测到可限速的无线热点接口');
+-    ssidCard.setAttribute('data-key', 'iface-ssids');
+-    const lanCard = renderSectionCard('按物理网口限速', state.lanPorts, '当前未检测到可限速的物理 LAN 网口');
++    const ssidCard = hasWifi ? renderSectionCard('按 SSID 限速', state.ssids, '当前未检测到可限速的无线热点接口') : null;
++    if (ssidCard) ssidCard.setAttribute('data-key', 'iface-ssids');
++    const lanCard = renderSectionCard(hasWifi ? '按物理网口限速' : '按网口限速', state.lanPorts, '当前未检测到可限速的物理 LAN 网口');
+     lanCard.setAttribute('data-key', 'iface-lan');
+-    patchChildren(grid, [ssidCard, lanCard]);
++    patchChildren(grid, ssidCard ? [ssidCard, lanCard] : [lanCard]);
+     footBar.style.flexWrap = 'wrap';
+     footBar.style.gap = '10px';
+     patchChildren(footBar, [
+-      h('span', { class: 'hint' }, `范围 0–${state.maxMbps} Mbps（0 表示不限速），保存后同时应用于无线热点与物理网口并持久化`),
++      h('span', { class: 'hint' }, `范围 0–${state.maxMbps} Mbps（0 表示不限速），保存后同时应用于${hasWifi ? '无线热点与' : ''}物理网口并持久化`),
+       renderButton(
+         busy ? '应用中…' : '保存限速规则',
+         'btn-primary',
+diff --git a/package/zte/ferro-web/src/views/wan/iptv-helpers.js b/package/zte/ferro-web/src/views/wan/iptv-helpers.js
+index 55dba8cc..db5cd8a4 100644
+--- a/package/zte/ferro-web/src/views/wan/iptv-helpers.js
++++ b/package/zte/ferro-web/src/views/wan/iptv-helpers.js
+@@ -29,7 +29,7 @@ export const MODE_CARDS = [
      title: '单播转推',
      tag: '全屋播放',
+     short: '上联专网取流',
 -    desc: '仅上联专网取流并转为 HTTP 单播，手机、平板、电视盒均可无线流畅观看。',
 +    desc: '仅上联专网取流并转为 HTTP 单播，手机、平板、电视盒等终端均可流畅观看。',
    },
  ];
  
-@@ -349,7 +349,7 @@ export async function renderIptvTab(ctx) {
-         node('2. 专网接入方式', MODE_SHORT[m] || m, needDial ? (AUTH_SHORT[authSel.value] || authSel.value) : '二层透明直通',
-           needDial ? '由主网关完成专网认证' : '由电视机顶盒直接拨号', 'info'),
-         arrow('a2'),
--        node('3. 机顶盒与内网分发', bound.length ? `选中 ${bound.length} 个网口` : '全屋无线 / 单线共享',
-+        node('3. 机顶盒与内网分发', bound.length ? `选中 ${bound.length} 个网口` : '全屋共享 / 单线共享',
-           bound.length ? bound.map((x) => x.toUpperCase()).join(' · ') : (proxies.length ? proxies.join(' / ') : '未绑定专口'),
-           proxies.length ? proxies.join(' · ') : '仅直连机顶盒转发',
-           bound.some((p) => links.get(p)?.down) ? 'warn' : bound.length || proxies.length ? 'ok' : 'warn'),
-@@ -407,7 +407,7 @@ export async function renderIptvTab(ctx) {
-         portHint.textContent = '二层网口桥接模式须至少选择 1 个连接电视机顶盒的物理网口。';
-         portHint.className = 't-caption t-warn';
-       } else {
--        portHint.textContent = selPorts.size ? `已选择 ${[...selPorts].map((x) => x.toUpperCase()).join('、')}，关闭 IPTV 后自动归还局域网。` : '不划归专用网口时，全屋网口与无线终端均可共享局域网与直播代理。';
-+        portHint.textContent = selPorts.size ? `已选择 ${[...selPorts].map((x) => x.toUpperCase()).join('、')}，关闭 IPTV 后自动归还局域网。` : '不划归专用网口时，全屋网口与终端均可共享局域网与直播代理。';
-         portHint.className = 'hint';
-       }
+diff --git a/package/zte/ferro-web/src/views/wan/iptv-pipeline.js b/package/zte/ferro-web/src/views/wan/iptv-pipeline.js
+index 3e992190..147bb8b2 100644
+--- a/package/zte/ferro-web/src/views/wan/iptv-pipeline.js
++++ b/package/zte/ferro-web/src/views/wan/iptv-pipeline.js
+@@ -62,7 +62,7 @@ export function renderIptvPipeline(pipeHost, state) {
+     arrow('a2'),
+     node(
+       '3. 机顶盒与内网分发',
+-      bound.length ? `选中 ${bound.length} 个网口` : '全屋无线 / 单线共享',
++      bound.length ? `选中 ${bound.length} 个网口` : '全屋共享 / 单线共享',
+       bound.length ? bound.map((x) => x.toUpperCase()).join(' · ') : (proxies.length ? proxies.join(' / ') : '未绑定专口'),
+       proxies.length ? proxies.join(' · ') : '仅直连机顶盒转发',
+       bound.some((p) => links.get(p)?.down) ? 'warn' : bound.length || proxies.length ? 'ok' : 'warn'
+@@ -140,7 +140,7 @@ export function createIptvPortSelector(ctx, { avail, brPort, selPorts, dis, getM
+     } else {
+       portHint.textContent = selPorts.size
+         ? `已选择 ${[...selPorts].map((x) => x.toUpperCase()).join('、')}，关闭 IPTV 后自动归还局域网。`
+-        : '不划归专用网口时，全屋网口与无线终端均可共享局域网与直播代理。';
++        : '不划归专用网口时，全屋网口与终端均可共享局域网与直播代理。';
+       portHint.className = 'hint';
      }
-@@ -551,7 +551,7 @@ export async function renderIptvTab(ctx) {
-             dialSection),
+   }
+diff --git a/package/zte/ferro-web/src/views/wan/iptv.js b/package/zte/ferro-web/src/views/wan/iptv.js
+index 78d50abb..a1b1a246 100644
+--- a/package/zte/ferro-web/src/views/wan/iptv.js
++++ b/package/zte/ferro-web/src/views/wan/iptv.js
+@@ -289,7 +289,7 @@ export async function renderIptvTab(ctx) {
+             portSelector.el),
            h('div', { class: 'soft-panel stack' },
-             h('strong', { class: 'sub-head' }, '内网组播与单播分发服务'),
+             h('strong', { class: 'sub-head' }, '2. 内网分发、专网认证与高级项'),
 -            renderSwitchRow('IGMP 组播侦听优化', '仅向正在播放直播的终端端口转发组播流，防止无线空口拥塞', igmpChk),
 +            renderSwitchRow('IGMP 组播侦听优化', '仅向正在播放直播的终端端口转发组播流，防止广播泛洪拥塞', igmpChk),
              renderSwitchRow('组播转 HTTP 单播服务', '将运营商组播直播流转换为 HTTP 单播流，供手机、平板与电脑流畅观看', msdChk),
              renderSwitchRow('跨网段组播代理转发', '将上游专网组播节目代理转发至内网局域网终端', omcChk),
-             dhcpAdvDetails))),
+             authPanel.bridgeIpoeRow,
 -- 
-2.50.1 (Apple Git-155)
+2.56.1
 

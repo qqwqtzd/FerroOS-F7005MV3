@@ -1,26 +1,14 @@
-From eb7a3909aa9cb015e086eb40dea4ac5046c15bc7 Mon Sep 17 00:00:00 2001
+From 3a8897456f96082a6dd8c9bd3864477934723d99 Mon Sep 17 00:00:00 2001
 From: qqwqtzd <4132061+qqwqtzd@users.noreply.github.com>
-Date: Fri, 1 Jan 2027 10:19:27 +0800
-Subject: [PATCH 25/27] fix(audit,pon,wan): correct telemetry, wired-only
- audit, PON/iface guards
+Date: Sat, 2 Jan 2027 04:01:29 +0800
+Subject: [PATCH 25/40] fix(audit,pon,wan): correct telemetry, wired-only  audit, PON/iface guards
 
----
- .../zte-rs/crates/ferro-apid/src/backend.rs   | 18 ++++++--
- .../crates/ferro-apid/src/domains_net/pon.rs  | 19 +++++++-
- .../ferro-apid/src/domains_ops/doctor.rs      | 35 ++++++++++-----
- .../zte-rs/crates/ferro-apid/src/oem_ops.rs   | 43 ++++++++++++++++---
- .../crates/ferro-apid/src/oem_power_pon.rs    | 21 ++++++---
- .../ferro-apid/src/setup_wizard/audit.rs      | 21 +++++++--
- .../ferro-apid/src/setup_wizard/collect.rs    | 17 ++++----
- .../ferro-apid/src/setup_wizard/optimize.rs   | 14 +++++-
- .../zte-rs/crates/ferro-apid/src/wan_mode.rs  |  8 +++-
- 9 files changed, 155 insertions(+), 41 deletions(-)
 
 diff --git a/package/zte/zte-rs/crates/ferro-apid/src/backend.rs b/package/zte/zte-rs/crates/ferro-apid/src/backend.rs
-index 767a036e..424af883 100644
+index 35994af5..0d0a806f 100644
 --- a/package/zte/zte-rs/crates/ferro-apid/src/backend.rs
 +++ b/package/zte/zte-rs/crates/ferro-apid/src/backend.rs
-@@ -2621,9 +2621,14 @@ pub fn handle_fttr_status(sysroot: Option<&Path>, board: &BoardCapabilities) ->
+@@ -2831,9 +2831,14 @@ pub fn handle_fttr_status(sysroot: Option<&Path>, board: &BoardCapabilities) ->
          None => RealTopologyFs::new(),
      };
      let matrix = probe_fttr_capabilities_with(&fs_ops);
@@ -37,7 +25,7 @@ index 767a036e..424af883 100644
      let laser_on = olt_json.as_deref().and_then(|j| {
          extract_json_bool(j, "laser_on")
              .or_else(|| extract_json_bool(j, "下行激光已开启"))
-@@ -2654,7 +2659,7 @@ pub fn handle_fttr_status(sysroot: Option<&Path>, board: &BoardCapabilities) ->
+@@ -2864,7 +2869,7 @@ pub fn handle_fttr_status(sysroot: Option<&Path>, board: &BoardCapabilities) ->
      let olt_controller = olt_json
          .as_deref()
          .and_then(|j| extract_json_string(j, "controller"));
@@ -46,7 +34,7 @@ index 767a036e..424af883 100644
          Some(OltControllerStack::ZteFttrd) => true,
          Some(_) => false,
          None => match olt_controller.as_deref() {
-@@ -4174,7 +4179,12 @@ fn ota_status_response(
+@@ -4373,7 +4378,12 @@ fn ota_status_response(
              "same_version_rebuild",
              cc.update_available
                  && cc.current_version == cc.latest_version.as_deref().unwrap_or("")
@@ -105,7 +93,7 @@ index e4361f28..2d4af385 100644
              || loid_pass_opt.is_some()
              || clear_loid_pass
 diff --git a/package/zte/zte-rs/crates/ferro-apid/src/domains_ops/doctor.rs b/package/zte/zte-rs/crates/ferro-apid/src/domains_ops/doctor.rs
-index 84d1bc52..a2c73452 100644
+index 2c392948..33699209 100644
 --- a/package/zte/zte-rs/crates/ferro-apid/src/domains_ops/doctor.rs
 +++ b/package/zte/zte-rs/crates/ferro-apid/src/domains_ops/doctor.rs
 @@ -158,6 +158,8 @@ pub(crate) struct OffloadMloFact {
@@ -184,7 +172,7 @@ index 84d1bc52..a2c73452 100644
          "硬件流表卸载与 Wi-Fi 7 MLO 健康",
          format!("{ft}，{mlo}，Wi-Fi TX 失败率 {pct}%"),
      )
-@@ -565,6 +577,7 @@ fn read_mem_and_zombies(sysroot: Option<&Path>) -> (Option<u64>, u32) {
+@@ -580,6 +592,7 @@ fn read_mem_and_zombies(sysroot: Option<&Path>) -> (Option<u64>, u32) {
  struct LiveDoctorOps<'a> {
      sysroot: Option<&'a Path>,
      tx_state_dir: &'a Path,
@@ -192,7 +180,7 @@ index 84d1bc52..a2c73452 100644
  }
  
  impl LiveDoctorOps<'_> {
-@@ -696,6 +709,7 @@ impl DoctorOps for LiveDoctorOps<'_> {
+@@ -711,6 +724,7 @@ impl DoctorOps for LiveDoctorOps<'_> {
              wifi_tx_failed: tx_fail,
              mem_available_kib,
              zombie_count,
@@ -200,7 +188,7 @@ index 84d1bc52..a2c73452 100644
          }
      }
  }
-@@ -818,7 +832,7 @@ pub fn handle_ops_doctor_get(
+@@ -833,7 +847,7 @@ pub fn handle_ops_doctor_get(
      tx_state_dir: &Path,
      board: &BoardCapabilities,
  ) -> HttpResponse {
@@ -209,7 +197,7 @@ index 84d1bc52..a2c73452 100644
      HttpResponse::json(200, serialize_doctor_report(&report, board))
  }
  
-@@ -957,6 +971,7 @@ mod tests {
+@@ -972,6 +986,7 @@ mod tests {
                      wifi_tx_failed: 120,
                      mem_available_kib: Some(240 * 1024),
                      zombie_count: 0,
@@ -352,10 +340,10 @@ index da7f9262..556a177d 100644
              if !live {
                  return Ok(());
 diff --git a/package/zte/zte-rs/crates/ferro-apid/src/oem_power_pon.rs b/package/zte/zte-rs/crates/ferro-apid/src/oem_power_pon.rs
-index bbf10b87..828a294d 100644
+index 48ef9b3b..b6f369e9 100644
 --- a/package/zte/zte-rs/crates/ferro-apid/src/oem_power_pon.rs
 +++ b/package/zte/zte-rs/crates/ferro-apid/src/oem_power_pon.rs
-@@ -2430,7 +2430,12 @@ fn candidate_lan_ports_for_board(
+@@ -2440,7 +2440,12 @@ fn candidate_lan_ports_for_board(
          }
      }
      if cands.is_empty() {
@@ -369,7 +357,7 @@ index bbf10b87..828a294d 100644
              if !occupied.contains_key(p) {
                  cands.push(p.to_string());
              }
-@@ -2453,12 +2458,12 @@ fn inspect_uplink_wizard_state(
+@@ -2463,12 +2468,12 @@ fn inspect_uplink_wizard_state(
      let wan = pkg.section_by_name("wan");
      let wan_device = wan
          .and_then(|s| s.get("device").or_else(|| s.get("ifname")))
@@ -384,7 +372,7 @@ index bbf10b87..828a294d 100644
          .trim()
          .to_string();
      let wan_disabled = wan.is_some_and(|s| {
-@@ -2513,12 +2518,18 @@ fn inspect_uplink_wizard_state(
+@@ -2523,12 +2528,18 @@ fn inspect_uplink_wizard_state(
          meta.lan_port.clone()
      };
  
@@ -504,7 +492,7 @@ index 8d2501b2..cd86f14b 100644
          // Live NPU & WOE from `zte-npu-status`
          if let Some(ref npu) = npu_json {
 diff --git a/package/zte/zte-rs/crates/ferro-apid/src/setup_wizard/optimize.rs b/package/zte/zte-rs/crates/ferro-apid/src/setup_wizard/optimize.rs
-index 1f8a686b..4905c495 100644
+index a2655ce1..52e8cd3e 100644
 --- a/package/zte/zte-rs/crates/ferro-apid/src/setup_wizard/optimize.rs
 +++ b/package/zte/zte-rs/crates/ferro-apid/src/setup_wizard/optimize.rs
 @@ -4,6 +4,7 @@
@@ -533,7 +521,7 @@ index 1f8a686b..4905c495 100644
  
      // 0. Lightweight dismiss action (`{"action":"dismiss"}`): mark completed without touching UCI
      if let Some(action_raw) = extract_json_string(body, "action") {
-@@ -811,7 +823,7 @@ pub fn handle_setup_optimize(
+@@ -824,7 +836,7 @@ pub fn handle_setup_optimize(
                  let net_gref = find_uci_section_ref(&net_uci, "network", "globals", |_| true);
                  uci_set_live(&format!("{fw_ref}.flow_offloading"), "1", false)?;
                  uci_set_live(&format!("{fw_ref}.flow_offloading_hw"), "1", false)?;
@@ -563,5 +551,5 @@ index bd7b5084..ffcb0d1f 100644
          .and_then(|s| s.get_option("username"))
          .unwrap_or("")
 -- 
-2.50.1 (Apple Git-155)
+2.56.1
 

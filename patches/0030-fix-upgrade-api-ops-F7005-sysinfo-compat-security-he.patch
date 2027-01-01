@@ -1,15 +1,8 @@
-From 50477b1c41e2089ea3b1927fbb5b1d272d9e64c0 Mon Sep 17 00:00:00 2001
+From bd684fb7beb20348d21316d98e7b29726ccf711d Mon Sep 17 00:00:00 2001
 From: qqwqtzd <4132061+qqwqtzd@users.noreply.github.com>
-Date: Fri, 1 Jan 2027 11:11:30 +0800
-Subject: [PATCH 30/31] fix(upgrade,api,ops): F7005 sysinfo/compat, security
- headers, typed USB mounts, 4-port netports
+Date: Sat, 2 Jan 2027 04:09:23 +0800
+Subject: [PATCH 30/40] fix(upgrade,api,ops): F7005 sysinfo/compat, security  headers, typed USB mounts, 4-port netports
 
----
- .../zte/zte-rs/crates/ferro-apid/src/http.rs  | 17 +++++++
- .../zte-rs/crates/ferro-migrate/src/steps.rs  |  2 +-
- .../zte-rs/crates/ferro-ops/src/blockmount.rs | 50 ++++++++++++++++---
- .../crates/ferro-upgrade/src/sysinfo.rs       | 22 ++++++++
- 4 files changed, 82 insertions(+), 9 deletions(-)
 
 diff --git a/package/zte/zte-rs/crates/ferro-apid/src/http.rs b/package/zte/zte-rs/crates/ferro-apid/src/http.rs
 index 2063f95d..de43fcc6 100644
@@ -174,5 +167,5 @@ index 63b035df..3a72bab9 100644
      }
  }
 -- 
-2.50.1 (Apple Git-155)
+2.56.1
 

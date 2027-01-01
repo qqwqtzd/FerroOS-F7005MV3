@@ -1,46 +1,18 @@
-From cbbe8053304d6b63ae3479fc71767cecc79f7caa Mon Sep 17 00:00:00 2001
+From 4c76f17543d6a5a80bdd80eb9eadba39a83d6ff8 Mon Sep 17 00:00:00 2001
 From: qqwqtzd <4132061+qqwqtzd@users.noreply.github.com>
-Date: Fri, 1 Jan 2027 18:29:20 +0800
-Subject: [PATCH] fix(telemetry,web): unbreak blackbox sentinels and hide
+Date: Sat, 2 Jan 2027 04:09:49 +0800
+Subject: [PATCH 36/40] fix(telemetry,web): unbreak blackbox sentinels and hide  access-auth on F7005MV3
  access-auth on F7005MV3
-MIME-Version: 1.0
-Content-Type: text/plain; charset=UTF-8
-Content-Transfer-Encoding: 8bit
 
-- zwrt-flight/ferro-apid: raise the observation-gap and WAN-ring reset
-  threshold from 5000 ms to 6500 ms so the 5 s idle blackbox cadence
-  (measured 5002-5090 ms) is no longer treated as a sampling gap;
-  unattended frames keep CPU, TCP OFO, PPU RED and WAN throughput deltas.
-- zwrt-flight: parse every IPsec algorithm row and treat a header-only
-  stats table as a valid zero sample, so hardware-crypto fallback is
-  observed instead of permanently uncollected.
-- kernel: add 990-net-zx279133-offload-summary-sync-error.patch to export
-  the monotonic ZCAM sync error count as error=<n> in offload_summary.
-- web: hide 内网服务 → 接入认证 on F7005MV3, mark the WAN-loss sentinel
-  as N/A on this board (no zwrt-netd/loss probe), and add UI test coverage.
-- ferro-apid: return 404 for the portal / PPPoE-server admin API on
-  F7005MV3 (feature removed on this board).
-
-Signed-off-by: qqwqtzd <4132061+qqwqtzd@users.noreply.github.com>
----
- package/zte/ferro-web/src/lib/router.js       |   6 +
- package/zte/ferro-web/src/views/lab/index.js  |   9 +-
- .../crates/ferro-apid/src/live_hw/network.rs  |  24 +++-
- .../zte-rs/crates/ferro-apid/src/server.rs    |  16 +++
- .../crates/zwrt-flight/src/telemetry.rs       | 119 +++++++++++++++---
- ...-zx279133-offload-summary-sync-error.patch |  89 +++++++++++++
- tests/ferroos/test_ferro_web.mjs              |  11 ++
- 7 files changed, 255 insertions(+), 19 deletions(-)
- create mode 100644 target/linux/zte/patches-7.3/990-net-zx279133-offload-summary-sync-error.patch
 
 diff --git a/package/zte/ferro-web/src/lib/router.js b/package/zte/ferro-web/src/lib/router.js
-index fa2777b..9cd57ca 100644
+index 11e7a239..4ccaae55 100644
 --- a/package/zte/ferro-web/src/lib/router.js
 +++ b/package/zte/ferro-web/src/lib/router.js
-@@ -296,6 +296,12 @@ export function isSubVisibleForCaps(route, caps) {
-   if (route === 'wan/pon' && caps.has_pon === false) return false;
+@@ -27,6 +27,12 @@ export function isSubVisibleForCaps(route, caps) {
    if (route === 'wireless/fttr' && caps.has_fttr === false) return false;
-   if (route.startsWith('wireless/') && route !== 'wireless/fttr' && caps.has_wifi === false) return false;
+   if (route === 'wireless/mesh' && caps.has_wifi === false && caps.has_fttr === false) return false;
+   if (route.startsWith('wireless/') && route !== 'wireless/fttr' && route !== 'wireless/mesh' && caps.has_wifi === false) return false;
 +  // F7005MV3 is a single-WAN wired-only ONU: guest Portal / LAN PPPoE server
 +  // are not part of this product and the page is hidden.
 +  if (
@@ -50,23 +22,25 @@ index fa2777b..9cd57ca 100644
    return true;
  }
  
-diff --git a/package/zte/ferro-web/src/views/lab/index.js b/package/zte/ferro-web/src/views/lab/index.js
-index 8e176b9..ed734aa 100644
---- a/package/zte/ferro-web/src/views/lab/index.js
-+++ b/package/zte/ferro-web/src/views/lab/index.js
-@@ -1469,6 +1469,10 @@ function buildBlackbox(ctx, bb, act) {
-   root.appendChild(D('dual-panel-grid grid-2', healthSummaryCard, snapshotsCard));
+diff --git a/package/zte/ferro-web/src/views/lab/blackbox-table.js b/package/zte/ferro-web/src/views/lab/blackbox-table.js
+index 8d5b16d5..aba2bfe0 100644
+--- a/package/zte/ferro-web/src/views/lab/blackbox-table.js
++++ b/package/zte/ferro-web/src/views/lab/blackbox-table.js
+@@ -64,7 +64,11 @@ export function buildSummaryAndSnapshots({ frames, data, frz, fid, preC, hasFrz,
+   return { el: D('dual-panel-grid grid-2', healthSummaryCard, snapshotsCard), progressLabel };
+ }
  
-   // Section 3: Level-1 Flat Real-Time Anomaly Sentinels (wired-only hides Wi-Fi/MLO entries)
+-export function buildSentinelsCard({ frames, aIdx, sentinelHits, onPickIdx, hasWifi = true }) {
++export function buildSentinelsCard({ frames, aIdx, sentinelHits, onPickIdx, hasWifi = true, bbCaps = {} }) {
 +  const f7005Board =
 +    String(bbCaps.board_id || '') === 'f7005mv3' || String(bbCaps.compatible || '').includes('f7005mv3');
 +  // F7005MV3 has no zwrt-netd/loss-probe source, so the WAN loss sentinel is N/A.
 +  const sentinelUnsupported = (idx) => f7005Board && idx === 5;
-   const visibleSentinels = SENTINELS.map((item, idx) => ({ item, idx }))
-     .filter(({ idx }) => hasWifi || (idx !== 2 && idx !== 6));
-   root.appendChild(
-@@ -1485,11 +1489,12 @@ function buildBlackbox(ctx, bb, act) {
-           .map(({ item: [fullLbl, , sevTone], idx }) => {
+   const visibleSentinels = SENTINELS.map((item, idx) => ({ item, idx })).filter(({ idx }) => hasWifi || (idx !== 2 && idx !== 6));
+   return renderCard(
+     cHead(
+@@ -79,11 +83,12 @@ export function buildSentinelsCard({ frames, aIdx, sentinelHits, onPickIdx, hasW
+         .map(({ item: [fullLbl, , sevTone], idx }) => {
            const hit = sentinelHits[idx];
            const triggered = hit.count > 0;
 -          const observed = frames.some((f) => num(f?.[SENTINEL_KEYS[idx]]) !== null);
@@ -79,9 +53,22 @@ index 8e176b9..ed734aa 100644
 +            S(`t-micro mono ${triggered ? (sevTone === 'danger' ? 't-danger' : 't-warn') : 't-muted'}`, triggered ? `${hit.count}帧` : unsupported ? '不适用' : observed ? '未触发' : '未采集'),
            ];
            return triggered
-             ? h(
+             ? h('button', { type: 'button', class: 'soft-panel spread', style: { textAlign: 'left', padding: '8px 10px' }, title: `点击定位至最近触发「${fullLbl}」的采样帧`, onClick: () => onPickIdx(hit.lastIdx) }, ...content)
+diff --git a/package/zte/ferro-web/src/views/lab/blackbox-timeline.js b/package/zte/ferro-web/src/views/lab/blackbox-timeline.js
+index 23aa83ad..0a15b6c6 100644
+--- a/package/zte/ferro-web/src/views/lab/blackbox-timeline.js
++++ b/package/zte/ferro-web/src/views/lab/blackbox-timeline.js
+@@ -261,7 +261,7 @@ export function buildBlackbox(ctx, bb, act) {
+ 
+   const { el: sumSnapRow, progressLabel } = buildSummaryAndSnapshots({ frames, data, frz, fid, preC, hasFrz, src, rKb, fKb, axis, aIdx, replay, loading, capture, act, hasPon });
+   root.appendChild(sumSnapRow);
+-  root.appendChild(buildSentinelsCard({ frames, aIdx, sentinelHits, hasWifi, onPickIdx: (idx) => pickIdx(idx, true, true, true) }));
++  root.appendChild(buildSentinelsCard({ frames, aIdx, sentinelHits, hasWifi, bbCaps, onPickIdx: (idx) => pickIdx(idx, true, true, true) }));
+ 
+   kfCard = buildKeyframesCard({ frames, aIdx, tMode, onMode: act.onMode, onPickIdx: (idx) => pickIdx(idx, true, true, true) });
+   root.appendChild(kfCard.el);
 diff --git a/package/zte/zte-rs/crates/ferro-apid/src/live_hw/network.rs b/package/zte/zte-rs/crates/ferro-apid/src/live_hw/network.rs
-index e7197ba..f399a9f 100644
+index e7197ba3..f399a9f1 100644
 --- a/package/zte/zte-rs/crates/ferro-apid/src/live_hw/network.rs
 +++ b/package/zte/zte-rs/crates/ferro-apid/src/live_hw/network.rs
 @@ -1283,7 +1283,7 @@ pub(super) fn invalidate_wan_selection_cache() {
@@ -123,10 +110,10 @@ index e7197ba..f399a9f 100644
      fn rtnetlink_neighbors_and_iface_addrs_join_zero_fork() {
          let links = vec![
 diff --git a/package/zte/zte-rs/crates/ferro-apid/src/server.rs b/package/zte/zte-rs/crates/ferro-apid/src/server.rs
-index 505b542..6e30037 100644
+index dba67018..7c94a68e 100644
 --- a/package/zte/zte-rs/crates/ferro-apid/src/server.rs
 +++ b/package/zte/zte-rs/crates/ferro-apid/src/server.rs
-@@ -2676,6 +2676,22 @@ fn dispatch_rest(
+@@ -2679,6 +2679,22 @@ fn dispatch_rest(
  
      let board = BoardCapabilities::detect(sysroot);
  
@@ -150,7 +137,7 @@ index 505b542..6e30037 100644
      if let Some(rest) = req.path.strip_prefix("/api/clients/") {
          if req.method == "POST" {
 diff --git a/package/zte/zte-rs/crates/zwrt-flight/src/telemetry.rs b/package/zte/zte-rs/crates/zwrt-flight/src/telemetry.rs
-index 4da0770..e19b0a7 100644
+index 4da07707..e19b0a71 100644
 --- a/package/zte/zte-rs/crates/zwrt-flight/src/telemetry.rs
 +++ b/package/zte/zte-rs/crates/zwrt-flight/src/telemetry.rs
 @@ -24,7 +24,7 @@ const Q_COUNTERS: [(&str, &str, &str); 5] = [
@@ -300,7 +287,7 @@ index 4da0770..e19b0a7 100644
  }
 diff --git a/target/linux/zte/patches-7.3/990-net-zx279133-offload-summary-sync-error.patch b/target/linux/zte/patches-7.3/990-net-zx279133-offload-summary-sync-error.patch
 new file mode 100644
-index 0000000..9ec79d5
+index 00000000..9ec79d5d
 --- /dev/null
 +++ b/target/linux/zte/patches-7.3/990-net-zx279133-offload-summary-sync-error.patch
 @@ -0,0 +1,89 @@
@@ -394,10 +381,10 @@ index 0000000..9ec79d5
 + static DEVICE_ATTR_RO(offload_summary);
 + 
 diff --git a/tests/ferroos/test_ferro_web.mjs b/tests/ferroos/test_ferro_web.mjs
-index ffdf234..26f7923 100644
+index c4b57e24..5b7ab076 100644
 --- a/tests/ferroos/test_ferro_web.mjs
 +++ b/tests/ferroos/test_ferro_web.mjs
-@@ -5245,6 +5245,17 @@ test('FerroOS Multi-Board UI Gating: hides unavailable PON/FTTR/Wi-Fi tabs, rend
+@@ -5301,6 +5301,17 @@ test('FerroOS Multi-Board UI Gating: hides unavailable PON/FTTR/Wi-Fi tabs, rend
      assert.ok(!filterDomainsForCaps(x86Caps).some((d) => d.key === 'wireless'));
      assert.equal(filterSubmenusForCaps('wireless', x86Caps).length, 0);
  

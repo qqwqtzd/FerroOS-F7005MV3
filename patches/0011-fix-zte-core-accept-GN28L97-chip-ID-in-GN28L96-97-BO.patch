@@ -1,30 +1,12 @@
-From dbfc0fccef26f47527b0b7c81286871ae42801ed Mon Sep 17 00:00:00 2001
-From: FerroOS F7005MV3 Port <bot@example.invalid>
-Date: Thu, 31 Dec 2026 17:26:38 +0800
-Subject: [PATCH 11/15] fix(zte-core): accept GN28L97 chip ID in GN28L96/97
+From 705c695d58712c1eaf18b0f19f8a55ca33dbb2f6 Mon Sep 17 00:00:00 2001
+From: qqwqtzd <4132061+qqwqtzd@users.noreply.github.com>
+Date: Sat, 2 Jan 2027 03:45:09 +0800
+Subject: [PATCH 11/40] fix(zte-core): accept GN28L97 chip ID in GN28L96/97  BOSA binary calibration
  BOSA binary calibration
 
-The F7005MV3 (China Mobile, GN28L97B) reports Part Number "GN28L97" on
-page 0xff:0x80..0x86 while sharing the exact same 1028B binary LUT layout
-and OEM programming sequence as GN28L96. Both Rust binary-calibration
-paths (zte-pon-calibrate and zte-ponctl calibrate-bin) required the ID to
-be exactly "GN28L96" and aborted with "GN28L96 chip ID mismatch" before
-writing a single byte, leaving the BOSA uncalibrated (DDM all-zero,
-LOS=1, PON never lights or registers):
-
-  zte-pon-calibrate: I2C write failed: GN28L96 chip ID mismatch
-  calib_status=failed calib_chip=unknown calib_bytes=0
-
-Accept both GN28L96 and GN28L97 and report the detected name; keep
-rejecting any other ID. Add mock-I2C coverage for the GN28L97 path.
----
- .../crates/zte-pon-omci/src/calib_bin.rs      | 31 +++++++++--
- .../zte-sqm-engine/src/pon_calibrate/i2c.rs   | 26 +++++++---
- .../zte-rs/crates/zte-sqm-engine/src/tests.rs | 52 ++++++++++++++++++-
- 3 files changed, 96 insertions(+), 13 deletions(-)
 
 diff --git a/package/zte/zte-rs/crates/zte-pon-omci/src/calib_bin.rs b/package/zte/zte-rs/crates/zte-pon-omci/src/calib_bin.rs
-index 722bacc..30351ba 100644
+index 722bacce..30351ba9 100644
 --- a/package/zte/zte-rs/crates/zte-pon-omci/src/calib_bin.rs
 +++ b/package/zte/zte-rs/crates/zte-pon-omci/src/calib_bin.rs
 @@ -171,17 +171,29 @@ fn select_page(fd: c_int, page: u8, settle_us: u64) -> Result<(), i32> {
@@ -79,7 +61,7 @@ index 722bacc..30351ba 100644
      fn n3_legacy_gn28l95_no_trailer_is_not_accepted_on_n6() {
          let mut data = vec![0; 1024];
 diff --git a/package/zte/zte-rs/crates/zte-sqm-engine/src/pon_calibrate/i2c.rs b/package/zte/zte-rs/crates/zte-sqm-engine/src/pon_calibrate/i2c.rs
-index d290d98..ff41a14 100644
+index d290d989..ff41a14a 100644
 --- a/package/zte/zte-rs/crates/zte-sqm-engine/src/pon_calibrate/i2c.rs
 +++ b/package/zte/zte-rs/crates/zte-sqm-engine/src/pon_calibrate/i2c.rs
 @@ -788,19 +788,31 @@ pub fn program_gn28l95_bin(
@@ -122,10 +104,10 @@ index d290d98..ff41a14 100644
  
  pub fn program_gn28l96_bin(
 diff --git a/package/zte/zte-rs/crates/zte-sqm-engine/src/tests.rs b/package/zte/zte-rs/crates/zte-sqm-engine/src/tests.rs
-index 127c511..261ce2a 100644
+index aeda3894..d2ea8b3e 100644
 --- a/package/zte/zte-rs/crates/zte-sqm-engine/src/tests.rs
 +++ b/package/zte/zte-rs/crates/zte-sqm-engine/src/tests.rs
-@@ -1773,7 +1773,9 @@ fn gn28l96_wrong_or_missing_chip_id_never_programs_luts_even_with_force() {
+@@ -1810,7 +1810,9 @@ fn gn28l96_wrong_or_missing_chip_id_never_programs_luts_even_with_force() {
      let mut blob = vec![0; 1024];
      let crc = crc32_ieee(&blob);
      blob.extend_from_slice(&crc.to_le_bytes());
@@ -136,9 +118,9 @@ index 127c511..261ce2a 100644
          let mut chip = MockBosaChip::new(true);
          chip.pages.entry(0xff).or_insert([0; 128])[..7].copy_from_slice(&id);
          assert!(program_gn28l96_bin(&mut chip, &blob, crc, true).is_err());
-@@ -2139,3 +2141,51 @@ fn test_v602_autorate_ioctl_telem_wan_rx_woe_light_ul_guard_and_calib_cache() {
- 
-     let _ = std::fs::remove_dir_all(&tmp);
+@@ -2765,3 +2767,51 @@ fn test_single_reflector_spike_and_baseline_drift_immunity() {
+     assert_eq!(ctrl.cur_up, 36_800);
+     assert_eq!(ctrl.cur_down, 360_000);
  }
 +
 +#[test]
@@ -189,5 +171,5 @@ index 127c511..261ce2a 100644
 +    );
 +}
 -- 
-2.50.1 (Apple Git-155)
+2.56.1
 

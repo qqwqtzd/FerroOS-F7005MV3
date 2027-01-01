@@ -1,25 +1,11 @@
-From d02ad5c68d66df72d1b7de479444363148007122 Mon Sep 17 00:00:00 2001
+From d32026b00228685db06f4ce8abe2fb64a17e3700 Mon Sep 17 00:00:00 2001
 From: qqwqtzd <4132061+qqwqtzd@users.noreply.github.com>
-Date: Fri, 1 Jan 2027 19:30:50 +0800
-Subject: [PATCH] fix(image): drop unused PPTP/SIP/H.323 NAT ALG helpers from
- F7005MV3
+Date: Sat, 2 Jan 2027 04:09:49 +0800
+Subject: [PATCH 37/40] fix(image): drop unused PPTP/SIP/H.323 NAT ALG helpers from  F7005MV3
 
-target/linux/zte/zx279133/target.mk adds kmod-nf-nathelper-pptp,
-kmod-nf-nathelper-sip and kmod-nf-nathelper-h323 to every ZX279133
-image.  F7005MV3 does not use PPTP/SIP/H.323 ALGs, and nf_conntrack_pptp
-prints a boot-time deprecation warning ("scheduled for removal"), so
-exclude these three unused helper packages for this board via the
-OpenWrt DEVICE_PACKAGES '-pkg' removal syntax.  The FTP helper
-(kmod-nf-nathelper) stays because FerroOS LAN guard enables FTP ALG by
-default.
-
-Signed-off-by: qqwqtzd <4132061+qqwqtzd@users.noreply.github.com>
----
- target/linux/zte/image/pon-onus.mk | 3 ++-
- 1 file changed, 2 insertions(+), 1 deletion(-)
 
 diff --git a/target/linux/zte/image/pon-onus.mk b/target/linux/zte/image/pon-onus.mk
-index a24fc39..12f5acd 100644
+index c4b98f90..e945c39e 100644
 --- a/target/linux/zte/image/pon-onus.mk
 +++ b/target/linux/zte/image/pon-onus.mk
 @@ -174,7 +174,8 @@ define Device/zte_f7005mv3

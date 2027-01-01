@@ -1,14 +1,8 @@
-From db46e8799c0b19214e10047e5b66ebe051bea335 Mon Sep 17 00:00:00 2001
+From 13e1a3ea661c2ac125e9a2a1714ac38427fd3347 Mon Sep 17 00:00:00 2001
 From: qqwqtzd <4132061+qqwqtzd@users.noreply.github.com>
-Date: Fri, 1 Jan 2027 10:19:27 +0800
-Subject: [PATCH 26/27] fix(pon,dts,configs): GN28L97 calibration
- idempotency/verify, OPP cap, thermal, VFAT/exFAT
+Date: Sat, 2 Jan 2027 04:01:29 +0800
+Subject: [PATCH 26/40] fix(pon,dts,configs): GN28L97 calibration  idempotency/verify, OPP cap, thermal, VFAT/exFAT
 
----
- configs/ferroos-f7005mv3.defconfig                 |  2 ++
- .../crates/zte-sqm-engine/src/pon_calibrate/mod.rs | 14 ++++++++++++--
- .../arm64/boot/dts/zte/zx279133-zte-f7005mv3.dts   | 14 ++++++++++++++
- 3 files changed, 28 insertions(+), 2 deletions(-)
 
 diff --git a/configs/ferroos-f7005mv3.defconfig b/configs/ferroos-f7005mv3.defconfig
 index 71b3aa41..3b03800c 100644
@@ -88,5 +82,5 @@ index 6a03994d..30bb4688 100644
   * F7005MV3 (vid=5) wires the GN28L96/GN28L97B optical management bus to SoC
   * I2C1 pads p0-8 (gpio0.9 = SCL) / p0-9 (gpio0.10 = SDA) — verified by OEM
 -- 
-2.50.1 (Apple Git-155)
+2.56.1
 

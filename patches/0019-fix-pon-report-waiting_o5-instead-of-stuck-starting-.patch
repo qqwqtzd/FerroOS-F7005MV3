@@ -1,12 +1,8 @@
-From 88503ecd4707c9b17d9fe478d7ffe725c1f95c3d Mon Sep 17 00:00:00 2001
+From 6abd73e99d25d994ba576a8a3d3c7a3d34747aab Mon Sep 17 00:00:00 2001
 From: qqwqtzd <4132061+qqwqtzd@users.noreply.github.com>
-Date: Fri, 1 Jan 2027 02:45:09 +0800
-Subject: [PATCH 19/22] fix(pon): report waiting_o5 instead of stuck starting
- before first O5
+Date: Sat, 2 Jan 2027 04:00:55 +0800
+Subject: [PATCH 19/40] fix(pon): report waiting_o5 instead of stuck starting  before first O5
 
----
- package/zte/zte-rs/crates/zte-pon-omci/src/pond/mod.rs | 2 +-
- 1 file changed, 1 insertion(+), 1 deletion(-)
 
 diff --git a/package/zte/zte-rs/crates/zte-pon-omci/src/pond/mod.rs b/package/zte/zte-rs/crates/zte-pon-omci/src/pond/mod.rs
 index bc51879e..7a86085d 100644
@@ -22,5 +18,5 @@ index bc51879e..7a86085d 100644
          }
          ctx.last_onu_state = info.onu_state;
 -- 
-2.50.1 (Apple Git-155)
+2.56.1
 

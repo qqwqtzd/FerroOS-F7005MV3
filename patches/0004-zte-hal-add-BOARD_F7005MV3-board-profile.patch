@@ -1,24 +1,11 @@
-From 67fc3239d9a663d15832ca3d94968846b1447048 Mon Sep 17 00:00:00 2001
-From: FerroOS F7005MV3 Port <bot@example.invalid>
-Date: Thu, 31 Dec 2026 09:43:53 +0800
-Subject: [PATCH 04/15] zte-hal: add BOARD_F7005MV3 board profile
+From acafb573020f4722db949d9b37cab83319b90387 Mon Sep 17 00:00:00 2001
+From: qqwqtzd <4132061+qqwqtzd@users.noreply.github.com>
+Date: Sat, 2 Jan 2027 03:44:39 +0800
+Subject: [PATCH 4/40] zte-hal: add BOARD_F7005MV3 board profile
 
-ZTE ZXHN F7005MV3 (China Mobile wired-only 10G XG-PON ONU, HW V3.0, vid=5):
-- ZX279133 / 512 MiB / 256 MiB SkyHigh SPI-NAND
-- 16 MiB FIT kernel @ 0x00700000 + 233 MiB dynamic UBI @ 0x01700000 (compat 1.0)
-- 1x 2.5GbE RTL8221B + 3x 1GbE (QUAD_PORT_2P5G_PORTS), USB 3.0 + USB 2.0
-- GN28L97B XG-PON BOSA (txp gpio2.2), no Wi-Fi, no downstream FTTR
-- thermal/OPP ceiling identical to the F7015TV3 wired sibling (1200 MHz)
-
-Register it in ALL_BOARDS and extend the zte-hal unit tests with exact
-flash geometry, port speeds, USB presence and cross-board alias checks.
----
- .../zte/zte-rs/crates/zte-hal/src/boards.rs   | 64 +++++++++++++++++++
- package/zte/zte-rs/crates/zte-hal/src/lib.rs  | 48 +++++++++++++-
- 2 files changed, 111 insertions(+), 1 deletion(-)
 
 diff --git a/package/zte/zte-rs/crates/zte-hal/src/boards.rs b/package/zte/zte-rs/crates/zte-hal/src/boards.rs
-index 2a1ed2a..c7f6d53 100644
+index 2a1ed2a0..c7f6d539 100644
 --- a/package/zte/zte-rs/crates/zte-hal/src/boards.rs
 +++ b/package/zte/zte-rs/crates/zte-hal/src/boards.rs
 @@ -1140,6 +1140,69 @@ pub const BOARD_F7015TV3: BoardProfile = BoardProfile {
@@ -100,7 +87,7 @@ index 2a1ed2a..c7f6d53 100644
      BOARD_G100P_17N6,
      BOARD_G7615V2,
 diff --git a/package/zte/zte-rs/crates/zte-hal/src/lib.rs b/package/zte/zte-rs/crates/zte-hal/src/lib.rs
-index c097559..1f3450c 100644
+index c097559f..1f3450cd 100644
 --- a/package/zte/zte-rs/crates/zte-hal/src/lib.rs
 +++ b/package/zte/zte-rs/crates/zte-hal/src/lib.rs
 @@ -10,7 +10,8 @@ pub mod ports;
@@ -166,5 +153,5 @@ index c097559..1f3450c 100644
  
      #[test]
 -- 
-2.50.1 (Apple Git-155)
+2.56.1
 

@@ -1,40 +1,14 @@
-From d534569cb182ae06cf9fcaf14df74c66b578de91 Mon Sep 17 00:00:00 2001
+From dad82f4102f8f7ce3868da14bd1d55d03b96e3d1 Mon Sep 17 00:00:00 2001
 From: qqwqtzd <4132061+qqwqtzd@users.noreply.github.com>
-Date: Fri, 1 Jan 2027 15:51:13 +0800
-Subject: [PATCH] fix(cpufreq): default fanless F7005MV3 to schedutil 1 GHz and
- keep wizard aligned
+Date: Sat, 2 Jan 2027 04:09:23 +0800
+Subject: [PATCH 35/40] fix(cpufreq): default fanless F7005MV3 to schedutil 1 GHz and  keep wizard aligned
 
-F7005MV3 still inherited ferro-migrate S06's 'performance @ 1200 MHz'
-cpufreq default and the setup wizard forced the same policy back on every
-run.  Its PVT temperature conversion is kept unchanged (vendor DTS
-coefficients and hardware ttrim match the mainline formula), so reduce
-idle heat via the supported clock policy instead.
-
-- ferro-migrate: add R12 reconciler migrating the untouched old default
-  (performance/500000/1200000) once to schedutil/500000/1000000.  Any
-  user-customized config is preserved; the one-time marker
-  f7005_schedutil_default=1 prevents later flashes from rewriting a
-  manual choice.
-- ferro-apid setup wizard: project and apply schedutil @ 1000 MHz for
-  F7005MV3; every other board keeps performance @ 1200 MHz.
-- tests: update the F7005MV3 fresh-migration suite and add R12 coverage
-  for the old default, a customized config, non-F7005 boards and
-  pass-2 idempotency.
-
-Signed-off-by: qqwqtzd <4132061+qqwqtzd@users.noreply.github.com>
----
- .../ferro-apid/src/setup_wizard/optimize.rs   | 42 +++++++---
- .../ferro-apid/src/setup_wizard/tests.rs      |  4 +
- .../zte-rs/crates/ferro-migrate/src/lib.rs    |  6 +-
- .../crates/ferro-migrate/src/reconcile.rs     | 33 +++++++-
- .../zte-rs/crates/ferro-migrate/src/tests.rs  | 79 ++++++++++++++++++-
- 5 files changed, 151 insertions(+), 13 deletions(-)
 
 diff --git a/package/zte/zte-rs/crates/ferro-apid/src/setup_wizard/optimize.rs b/package/zte/zte-rs/crates/ferro-apid/src/setup_wizard/optimize.rs
-index bff0877..1e58be7 100644
+index 822626d4..9e551ec6 100644
 --- a/package/zte/zte-rs/crates/ferro-apid/src/setup_wizard/optimize.rs
 +++ b/package/zte/zte-rs/crates/ferro-apid/src/setup_wizard/optimize.rs
-@@ -852,6 +852,26 @@ pub fn handle_setup_optimize(
+@@ -865,6 +865,26 @@ pub fn handle_setup_optimize(
      } else {
          let mut ok = true;
          let mut err_msg = String::new();
@@ -61,7 +35,7 @@ index bff0877..1e58be7 100644
          if live {
              let fw_uci = parse_uci_file(Path::new("/etc/config/firewall"));
              let fw_ref = find_uci_section_ref(&fw_uci, "firewall", "defaults", |_| true)
-@@ -927,24 +947,25 @@ pub fn handle_setup_optimize(
+@@ -940,24 +960,25 @@ pub fn handle_setup_optimize(
                      }
                  }
  
@@ -93,7 +67,7 @@ index bff0877..1e58be7 100644
                          false,
                      );
                      if uci_commit_live("cpufreq").is_ok() {
-@@ -971,14 +992,17 @@ pub fn handle_setup_optimize(
+@@ -984,14 +1005,17 @@ pub fn handle_setup_optimize(
              projected.synflood_protect = true;
              projected.packet_steering = 0;
              projected.steering_flows = 0;
@@ -115,7 +89,7 @@ index bff0877..1e58be7 100644
          } else {
              steps.push(OptimizeStep {
 diff --git a/package/zte/zte-rs/crates/ferro-apid/src/setup_wizard/tests.rs b/package/zte/zte-rs/crates/ferro-apid/src/setup_wizard/tests.rs
-index e7263d6..bd36394 100644
+index e7263d60..bd36394e 100644
 --- a/package/zte/zte-rs/crates/ferro-apid/src/setup_wizard/tests.rs
 +++ b/package/zte/zte-rs/crates/ferro-apid/src/setup_wizard/tests.rs
 @@ -1437,6 +1437,10 @@ fn wired_only_f7005mv3_audit_and_optimize_skip_wifi_and_expose_capabilities() {
@@ -130,7 +104,7 @@ index e7263d6..bd36394 100644
  }
  
 diff --git a/package/zte/zte-rs/crates/ferro-migrate/src/lib.rs b/package/zte/zte-rs/crates/ferro-migrate/src/lib.rs
-index d38e219..cf4ca87 100644
+index d38e2195..cf4ca870 100644
 --- a/package/zte/zte-rs/crates/ferro-migrate/src/lib.rs
 +++ b/package/zte/zte-rs/crates/ferro-migrate/src/lib.rs
 @@ -353,7 +353,7 @@ pub fn run_phase(root: &Path, phase: Phase) -> Result<RunReport, String> {
@@ -154,7 +128,7 @@ index d38e219..cf4ca87 100644
                  if let Err(err) = res {
                      let msg = format!("{name} warning: {err}");
 diff --git a/package/zte/zte-rs/crates/ferro-migrate/src/reconcile.rs b/package/zte/zte-rs/crates/ferro-migrate/src/reconcile.rs
-index 5d8c29e..ba6afcf 100644
+index 58d81646..889a4eac 100644
 --- a/package/zte/zte-rs/crates/ferro-migrate/src/reconcile.rs
 +++ b/package/zte/zte-rs/crates/ferro-migrate/src/reconcile.rs
 @@ -1,5 +1,5 @@
@@ -164,7 +138,7 @@ index 5d8c29e..ba6afcf 100644
  //! on pass 2 when invariants already hold).
  
  use std::collections::HashSet;
-@@ -1328,6 +1328,37 @@ pub fn reconcile_r11_v602_daemon_and_sysctl_hygiene(env: &Env) -> Result<bool, S
+@@ -1373,6 +1373,37 @@ pub fn reconcile_r11_v602_daemon_and_sysctl_hygiene(env: &Env) -> Result<bool, S
      Ok(changed)
  }
  
@@ -203,10 +177,10 @@ index 5d8c29e..ba6afcf 100644
  mod r5_ipsec_unshadow_tests {
      use super::*;
 diff --git a/package/zte/zte-rs/crates/ferro-migrate/src/tests.rs b/package/zte/zte-rs/crates/ferro-migrate/src/tests.rs
-index 82dc75f..639886f 100644
+index 8cfcb56d..af69364a 100644
 --- a/package/zte/zte-rs/crates/ferro-migrate/src/tests.rs
 +++ b/package/zte/zte-rs/crates/ferro-migrate/src/tests.rs
-@@ -1749,9 +1749,16 @@ mtd4: 0e900000 00020000 \"ubi\"
+@@ -1767,9 +1767,16 @@ mtd4: 0e900000 00020000 \"ubi\"
      assert_eq!(fw.get("@defaults[0]", "flow_offloading_hw"), Some("1"));
      assert_eq!(fw.get("@defaults[0]", "fullcone"), Some("2"));
  
@@ -225,7 +199,7 @@ index 82dc75f..639886f 100644
  
      let st = status(root.path()).unwrap();
      assert!(st.up_to_date);
-@@ -1766,6 +1773,74 @@ mtd4: 0e900000 00020000 \"ubi\"
+@@ -1784,6 +1791,74 @@ mtd4: 0e900000 00020000 \"ubi\"
      assert!(!root.join("/etc/config/wireless").exists());
  }
  

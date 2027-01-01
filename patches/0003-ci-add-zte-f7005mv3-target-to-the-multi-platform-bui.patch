@@ -1,21 +1,14 @@
-From 7a8e2c4ee3e0ed8c2d938d02e4e53ebfb4d597e3 Mon Sep 17 00:00:00 2001
-From: FerroOS F7005MV3 Port <bot@example.invalid>
-Date: Thu, 31 Dec 2026 09:20:37 +0800
-Subject: [PATCH 03/15] ci: add zte-f7005mv3 target to the multi-platform build
- matrix
+From 5f73927c9c903bd8323f9484bdc3ccb41d1499c6 Mon Sep 17 00:00:00 2001
+From: qqwqtzd <4132061+qqwqtzd@users.noreply.github.com>
+Date: Sat, 2 Jan 2027 03:44:39 +0800
+Subject: [PATCH 3/40] ci: add zte-f7005mv3 target to the multi-platform build  matrix
 
-Add the zte-f7005mv3 CATALOG entry (in-tree-zte, profile zte_f7005mv3,
-defconfig configs/ferroos-f7005mv3.defconfig), include it in the 'zte'
-preset and in the workflow_dispatch targets description.
----
- .github/workflows/build-matrix.yml | 19 +++++++++++++++++--
- 1 file changed, 17 insertions(+), 2 deletions(-)
 
 diff --git a/.github/workflows/build-matrix.yml b/.github/workflows/build-matrix.yml
-index 975d604..9e07ca6 100644
+index 942be62d..7119554e 100644
 --- a/.github/workflows/build-matrix.yml
 +++ b/.github/workflows/build-matrix.yml
-@@ -11,7 +11,7 @@ on:
+@@ -8,7 +8,7 @@ on:
          description: >-
            Comma-separated targets or presets: all, routers, x86, filogic, rockchip, zte, taurus,
            or individual IDs (x86_64, bpi-r4, gl-mt6000, redmi-ax6000, zenwifi-bt8, gl-mt3600be,
@@ -24,7 +17,7 @@ index 975d604..9e07ca6 100644
            taurus-tyfza1, taurus-pt1500, taurus-pt1570, taurus-tyfca1)
          type: string
          required: true
-@@ -278,6 +278,21 @@ jobs:
+@@ -275,6 +275,21 @@ jobs:
                    "max_size_mb": 64,
                    "needs_wed_overlay": False,
                },
@@ -46,7 +39,7 @@ index 975d604..9e07ca6 100644
                "zte-g7615-132": {
                    "id": "zte-g7615-132",
                    "name": "ZTE ZXHN G7615 / G7615A (ZX279132 Syzygy Dual-UBI)",
-@@ -362,7 +377,7 @@ jobs:
+@@ -359,7 +374,7 @@ jobs:
                "x86": ["x86_64"],
                "filogic": ["bpi-r4", "gl-mt6000", "redmi-ax6000", "zenwifi-bt8", "gl-mt3600be"],
                "rockchip": ["nanopi-r6s", "nanopi-r5s"],
@@ -56,5 +49,5 @@ index 975d604..9e07ca6 100644
            }
  
 -- 
-2.50.1 (Apple Git-155)
+2.56.1
 

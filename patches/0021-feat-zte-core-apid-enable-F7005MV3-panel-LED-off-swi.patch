@@ -1,14 +1,8 @@
-From 0f18ef8957919735e398b838051eceb955fc885a Mon Sep 17 00:00:00 2001
+From 6bce4b962a3f4804d71059f68620bd3388943535 Mon Sep 17 00:00:00 2001
 From: qqwqtzd <4132061+qqwqtzd@users.noreply.github.com>
-Date: Fri, 1 Jan 2027 02:45:09 +0800
-Subject: [PATCH 21/22] feat(zte-core,apid): enable F7005MV3 panel LED off
- switch
+Date: Sat, 2 Jan 2027 04:00:55 +0800
+Subject: [PATCH 21/40] feat(zte-core,apid): enable F7005MV3 panel LED off  switch
 
----
- package/zte/zte-core/files/etc/init.d/ferro-led              | 2 +-
- .../zte-rs/crates/ferro-apid/src/domains_ops/system/tests.rs | 5 +++++
- package/zte/zte-rs/crates/ferro-apid/src/snapshot.rs         | 2 +-
- 3 files changed, 7 insertions(+), 2 deletions(-)
 
 diff --git a/package/zte/zte-core/files/etc/init.d/ferro-led b/package/zte/zte-core/files/etc/init.d/ferro-led
 index 15c11f45..eb78dc3c 100755
@@ -53,5 +47,5 @@ index 48f31c6d..cd0a6e09 100644
              wifi_offload: "none",
              wifi_chipset: "none",
 -- 
-2.50.1 (Apple Git-155)
+2.56.1
 

@@ -1,42 +1,12 @@
-From fb2e3b2700e842b197ebd817debfd135bb9314d2 Mon Sep 17 00:00:00 2001
+From f558a4299de86122318338a2a5c8df0bfeca60ea Mon Sep 17 00:00:00 2001
 From: qqwqtzd <4132061+qqwqtzd@users.noreply.github.com>
-Date: Sat, 2 Jan 2027 03:30:07 +0800
-Subject: [PATCH] feat(services): 24h retention for DNS query log, drop
+Date: Sat, 2 Jan 2027 04:10:37 +0800
+Subject: [PATCH 40/40] feat(services): 24h retention for DNS query log, drop  Top-domain hint (patch 0040)
  Top-domain hint (patch 0040)
 
-The dnsmasq query log lives on tmpfs (/tmp, 219 MiB).  At ~0.9 MB/h it
-would fill /tmp in ~10 days, so cap it inside the firmware instead of
-relying on a cron script:
 
-- dns_querylog.rs: trim_querylog_24h() keeps only the last 24 h of lines
-  (timestamp based, handles the Dec->Jan month-anchor wrap, keeps lines
-  without a timestamp, hard-caps at 64 MiB); rewrites the file in place
-  (same inode, dnsmasq keeps appending - verified on device).  New
-  retention_tick() wrapper for the background loop.
-- server.rs: the 1 Hz unattended loop calls retention_tick() every
-  30 min (dead-reckoned from monotonic elapsed seconds, sysroot-safe).
-- ferro-web: drop the Top-domain hint line from the DNS query log stat
-  block (user request).
-- mod.rs: make dns_querylog crate-visible for the loop.
-
-Tests: 10/10 dns_querylog unit tests (adds retention window wrap, trim
-in place + no-op, missing/empty file); workspace cargo check clean.
-
-diff --git a/package/zte/ferro-web/src/views/services/index.js b/package/zte/ferro-web/src/views/services/index.js
-index f75598f..ea26bd5 100644
---- a/package/zte/ferro-web/src/views/services/index.js
-+++ b/package/zte/ferro-web/src/views/services/index.js
-@@ -740,8 +740,6 @@ function createDnsQueryLog(c, vs) {
-     setStat('查询总数', String(stats.queries_total ?? 0), `24h ${stats.last_24h_queries ?? 0}`);
-     setStat('A / AAAA / HTTPS', `${stats.a_queries ?? 0} / ${stats.aaaa_queries ?? 0} / ${stats.https_queries ?? 0}`);
-     setStat('应答 / 缓存', `${stats.reply_total ?? 0} / ${stats.cached_total ?? 0}`);
--    const top = arr(stats.top_domains).slice(0, 6).map((x) => `${x.domain} ×${x.count}`).join(' · ');
--    if (top) statRow.appendChild(el('div', 'hint', `Top 域名：${top}`));
-   }
- 
-   function paintTable() {
 diff --git a/package/zte/zte-rs/crates/ferro-apid/src/domains_ops/dns_querylog.rs b/package/zte/zte-rs/crates/ferro-apid/src/domains_ops/dns_querylog.rs
-index 28281ca..8036ffa 100644
+index 28281ca6..8036ffaa 100644
 --- a/package/zte/zte-rs/crates/ferro-apid/src/domains_ops/dns_querylog.rs
 +++ b/package/zte/zte-rs/crates/ferro-apid/src/domains_ops/dns_querylog.rs
 @@ -19,7 +19,7 @@
@@ -221,7 +191,7 @@ index 28281ca..8036ffa 100644
 +    }
  }
 diff --git a/package/zte/zte-rs/crates/ferro-apid/src/domains_ops/mod.rs b/package/zte/zte-rs/crates/ferro-apid/src/domains_ops/mod.rs
-index 0047b08..d99726e 100644
+index 0047b081..d99726e6 100644
 --- a/package/zte/zte-rs/crates/ferro-apid/src/domains_ops/mod.rs
 +++ b/package/zte/zte-rs/crates/ferro-apid/src/domains_ops/mod.rs
 @@ -17,7 +17,7 @@ mod lab;
@@ -234,10 +204,10 @@ index 0047b08..d99726e 100644
  mod system;
  
 diff --git a/package/zte/zte-rs/crates/ferro-apid/src/server.rs b/package/zte/zte-rs/crates/ferro-apid/src/server.rs
-index ef21bc0..757bb03 100644
+index 68333362..ca82b890 100644
 --- a/package/zte/zte-rs/crates/ferro-apid/src/server.rs
 +++ b/package/zte/zte-rs/crates/ferro-apid/src/server.rs
-@@ -840,6 +840,8 @@ fn run_unattended_blackbox_loop(shared: Arc<SharedState>) {
+@@ -841,6 +841,8 @@ fn run_unattended_blackbox_loop(shared: Arc<SharedState>) {
      let mut last_tx_sig: Option<(String, String)> = None;
      let loop_start_ms = monotonic_ms();
      let mut next_discovery_sec = crate::device_id::DEVICE_DISCOVERY_INITIAL_DELAY_SECS;
@@ -246,7 +216,7 @@ index ef21bc0..757bb03 100644
      let mut sig = lock.lock().unwrap();
      while !sig.stopped && !shared.stop.load(Ordering::Acquire) {
          let loop_wake_seq = sig.wake_seq;
-@@ -850,6 +852,10 @@ fn run_unattended_blackbox_loop(shared: Arc<SharedState>) {
+@@ -851,6 +853,10 @@ fn run_unattended_blackbox_loop(shared: Arc<SharedState>) {
          if sysroot.is_none() {
              let elapsed_sec = monotonic_ms().saturating_sub(loop_start_ms) / 1000;
              maybe_spawn_ephemeral_device_discovery(&shared, elapsed_sec, &mut next_discovery_sec);
@@ -257,3 +227,6 @@ index ef21bc0..757bb03 100644
          }
          crate::live_hw::sample_wan_throughput_tick(sysroot);
          crate::traffic_stats::sample_tick(sysroot);
+-- 
+2.56.1
+
