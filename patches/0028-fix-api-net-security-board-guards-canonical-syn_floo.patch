@@ -1,0 +1,1133 @@
+From afd926cca59b6765909ba9c06c953cc1271bb537 Mon Sep 17 00:00:00 2001
+From: qqwqtzd <4132061+qqwqtzd@users.noreply.github.com>
+Date: Fri, 1 Jan 2027 10:57:47 +0800
+Subject: [PATCH 28/29] fix(api,net,security): board guards, canonical
+ syn_flood, safe tmp staging, FTTR/PON fixes
+
+---
+ .../ferro-apid/src/app_store/catalog.rs       |  23 ++-
+ .../crates/ferro-apid/src/app_store/proxy.rs  |   4 +
+ .../ferro-apid/src/app_store/proxy/mihomo.rs  |   3 +
+ .../zte-rs/crates/ferro-apid/src/backend.rs   |  25 +++-
+ .../crates/ferro-apid/src/domains_net/mod.rs  |   2 +-
+ .../crates/ferro-apid/src/domains_net/qos.rs  |  27 ++++
+ .../ferro-apid/src/domains_net/wan/dial.rs    |  22 +++
+ .../src/domains_net/wan/interfaces_set.rs     |  71 +++++++++
+ .../ferro-apid/src/domains_net/wan/iptv.rs    |  42 +++++-
+ .../ferro-apid/src/domains_ops/security.rs    | 135 +++++++++++++++++-
+ .../ferro-apid/src/domains_ops/services.rs    |  52 +++++++
+ .../src/domains_ops/system/backup.rs          |  53 +++++--
+ .../zte-rs/crates/ferro-apid/src/pkg_mgr.rs   |  38 ++++-
+ .../zte-rs/crates/ferro-apid/src/sec_guard.rs |  25 ++++
+ .../ferro-apid/src/setup_wizard/optimize.rs   |  45 ++++++
+ .../zte-rs/crates/ferro-apid/src/snapshot.rs  |   6 +-
+ .../crates/ferro-apid/src/zmesh/actions.rs    |   9 ++
+ .../crates/zte-pon-core/src/pon_shm/engine.rs |  65 ++++++---
+ 18 files changed, 591 insertions(+), 56 deletions(-)
+
+diff --git a/package/zte/zte-rs/crates/ferro-apid/src/app_store/catalog.rs b/package/zte/zte-rs/crates/ferro-apid/src/app_store/catalog.rs
+index 04f38824..d6ca9414 100644
+--- a/package/zte/zte-rs/crates/ferro-apid/src/app_store/catalog.rs
++++ b/package/zte/zte-rs/crates/ferro-apid/src/app_store/catalog.rs
+@@ -900,7 +900,10 @@ pub fn handle_app_config_get(
+     // Lock-free read: all config files are replaced atomically via `write_atomic_0600`, so GET
+     // NEVER blocks behind slow external CLI commands (e.g. `tailscale up` or `init.d`).
+     if app_raw.is_none() || app_raw.as_deref().is_some_and(|s| s.eq_ignore_ascii_case("all")) {
+-        let apps = collect_all_apps_summary(sysroot);
++        let apps: Vec<_> = collect_all_apps_summary(sysroot)
++            .into_iter()
++            .filter(|a| board.has_wifi || !matches!(a.id, "prplmesh" | "zmesh" | "usteer"))
++            .collect();
+         let mut w = JsonWriter::with_capacity(2048);
+         w.begin_obj();
+         w.kv_bool("ok", true);
+@@ -945,6 +948,15 @@ pub fn handle_app_config_get(
+     let Some(app) = canonical_app_id(raw) else {
+         return generic::handle_generic_app_get(raw, sysroot, board, &req_id);
+     };
++    if !board.has_wifi && matches!(app, "prplmesh" | "zmesh" | "usteer") {
++        return HttpResponse::error_json_reason(
++            409,
++            "BOARD_CAPABILITY_UNSUPPORTED",
++            "当前板型为纯有线机型（无无线硬件），不支持 EasyMesh/ZMesh 组网应用",
++            &req_id,
++            "wired_only_board_no_wifi",
++        );
++    }
+     HttpResponse::json(
+         200,
+         render_app_detail_json(app, sysroot, board, None, None, None),
+@@ -978,6 +990,15 @@ pub fn handle_app_config_post(
+     let Some(app) = canonical_app_id(app_raw) else {
+         return generic::handle_generic_app_post(app_raw, &root, &action, sysroot, board, req_id);
+     };
++    if !board.has_wifi && matches!(app, "prplmesh" | "zmesh" | "usteer") {
++        return HttpResponse::error_json_reason(
++            409,
++            "BOARD_CAPABILITY_UNSUPPORTED",
++            "当前板型为纯有线机型（无无线硬件），不支持 EasyMesh/ZMesh 组网应用",
++            req_id,
++            "wired_only_board_no_wifi",
++        );
++    }
+     if !matches!(
+         action.as_str(),
+         "save" | "start" | "stop" | "restart" | "logout" | "logs" | "fetch_sub" | "install_mihomo"
+diff --git a/package/zte/zte-rs/crates/ferro-apid/src/app_store/proxy.rs b/package/zte/zte-rs/crates/ferro-apid/src/app_store/proxy.rs
+index 83ab05bf..63d5ef9c 100644
+--- a/package/zte/zte-rs/crates/ferro-apid/src/app_store/proxy.rs
++++ b/package/zte/zte-rs/crates/ferro-apid/src/app_store/proxy.rs
+@@ -3955,6 +3955,7 @@ mod tests {
+     }
+ 
+     #[test]
++    #[cfg_attr(not(target_arch = "aarch64"), ignore = "fixture hardcodes aarch64/arm64")]
+     fn mihomo_metadata_retries_invalid_mirrors_then_uses_verified_release_paths() {
+         fn mock(args: &[&str], _: usize, timeout: u64, label: &str) -> Result<Vec<u8>, String> {
+             assert!(timeout > 0 && timeout <= 12_000);
+@@ -3989,6 +3990,7 @@ mod tests {
+     }
+ 
+     #[test]
++    #[cfg_attr(not(target_arch = "aarch64"), ignore = "fixture hardcodes aarch64/arm64")]
+     fn mihomo_standard_arm64_beats_variants_and_rejects_mismatched_paths() {
+         let json = r#"{"tag_name":"v1","assets":[
+             {"name":"mihomo-linux-arm64-v1-with_gvisor.gz","browser_download_url":"https://github.com/MetaCubeX/mihomo/releases/download/v1/mihomo-linux-arm64-v1-with_gvisor.gz"},
+@@ -4003,6 +4005,7 @@ mod tests {
+     }
+ 
+     #[test]
++    #[cfg_attr(not(target_arch = "aarch64"), ignore = "fixture hardcodes aarch64/arm64")]
+     fn proxy_sub_url_validation_ssrf_and_payload_checks() {
+         // Valid Clash / Sing-box subscription URLs
+         for ok in [
+@@ -4201,6 +4204,7 @@ mod tests {
+     }
+ 
+     #[test]
++    #[cfg_attr(not(target_arch = "aarch64"), ignore = "fixture hardcodes aarch64/arm64")]
+     fn mihomo_sha256_gomemlimit_tproxy_fakeip6_boot_scan_and_ipsec_conflict() {
+         let digest = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+         let rel_json = format!(
+diff --git a/package/zte/zte-rs/crates/ferro-apid/src/app_store/proxy/mihomo.rs b/package/zte/zte-rs/crates/ferro-apid/src/app_store/proxy/mihomo.rs
+index c033432f..359423c5 100644
+--- a/package/zte/zte-rs/crates/ferro-apid/src/app_store/proxy/mihomo.rs
++++ b/package/zte/zte-rs/crates/ferro-apid/src/app_store/proxy/mihomo.rs
+@@ -349,6 +349,7 @@ mod tests {
+     }
+ 
+     #[test]
++    #[cfg_attr(not(target_arch = "aarch64"), ignore = "fixture hardcodes aarch64/arm64")]
+     fn offline_raw_and_gzip_restore_without_rewriting_settings() {
+         let dir = make_sysroot("offline_upload");
+         let target = dir.join("usr/bin/mihomo");
+@@ -411,6 +412,7 @@ mod tests {
+     }
+ 
+     #[test]
++    #[cfg_attr(not(target_arch = "aarch64"), ignore = "fixture hardcodes aarch64/arm64")]
+     fn streams_large_arm64_fixture_in_one_mib_requests() {
+         let dir = make_sysroot("mihomo_large");
+         let mut slot = None;
+@@ -467,6 +469,7 @@ mod tests {
+     }
+ 
+     #[test]
++    #[cfg_attr(not(target_arch = "aarch64"), ignore = "fixture hardcodes aarch64/arm64")]
+     fn rejection_and_version_probe_rollback_keep_the_previous_binary() {
+         let dir = make_sysroot("offline_rollback");
+         let target = dir.join("usr/bin/mihomo");
+diff --git a/package/zte/zte-rs/crates/ferro-apid/src/backend.rs b/package/zte/zte-rs/crates/ferro-apid/src/backend.rs
+index 424af883..9e620706 100644
+--- a/package/zte/zte-rs/crates/ferro-apid/src/backend.rs
++++ b/package/zte/zte-rs/crates/ferro-apid/src/backend.rs
+@@ -2684,17 +2684,21 @@ pub fn handle_fttr_status(sysroot: Option<&Path>, board: &BoardCapabilities) ->
+ 
+     let now_ms = monotonic_ms();
+     let receipt = Receipt5D {
+-        config_saved: true,
+-        runtime_applied: matrix.is_supported(),
+-        hw_programmed: if matrix.is_supported() && laser_on == Some(true) {
++        config_saved: fttr_supported,
++        runtime_applied: fttr_supported && matrix.is_supported(),
++        hw_programmed: if fttr_supported && matrix.is_supported() && laser_on == Some(true) {
+             HwProgrammed::True
+-        } else if matrix.is_supported() {
++        } else if fttr_supported && matrix.is_supported() {
+             HwProgrammed::Unknown
+         } else {
+             HwProgrammed::NotApplicable
+         },
+-        evidence_verified: EvidenceLevel::Direct,
+-        rollback_ready: true,
++        evidence_verified: if fttr_supported {
++            EvidenceLevel::Direct
++        } else {
++            EvidenceLevel::Unknown
++        },
++        rollback_ready: fttr_supported,
+         stage: if service_running && laser_on == Some(true) {
+             ExecutionStage::Proven
+         } else {
+@@ -3845,6 +3849,15 @@ pub fn handle_fttr_mib_get(
+     board: &BoardCapabilities,
+     request_id: &str,
+ ) -> HttpResponse {
++    if board.fttr_matrix.support_tier == FttrSupportTier::Unsupported {
++        return HttpResponse::error_json_reason(
++            409,
++            "BOARD_CAPABILITY_UNSUPPORTED",
++            &board.fttr_matrix.user_facing_note,
++            request_id,
++            "fttr_unsupported_on_board",
++        );
++    }
+     let onu_id: u64 = match req.query_param("onu_id") {
+         None => 0,
+         Some(raw) => {
+diff --git a/package/zte/zte-rs/crates/ferro-apid/src/domains_net/mod.rs b/package/zte/zte-rs/crates/ferro-apid/src/domains_net/mod.rs
+index 4e8dbd87..daed63d2 100644
+--- a/package/zte/zte-rs/crates/ferro-apid/src/domains_net/mod.rs
++++ b/package/zte/zte-rs/crates/ferro-apid/src/domains_net/mod.rs
+@@ -43,7 +43,7 @@ pub(crate) use pon::handle_wan_pon_set_with_sysroot;
+ 
+ // ---- devices (6 pub(crate)) ----
+ pub(crate) use devices::{
+-    is_port_available_for_wan_bridge, is_wired_lan_port, lock_net_op,
++    is_port_available_for_wan_bridge, is_system_managed_iface, is_wired_lan_port, lock_net_op,
+     ports_occupied_by_other_bridges, resolve_mgmt_bridge_info, validate_mgmt_bridge_candidate,
+ };
+ 
+diff --git a/package/zte/zte-rs/crates/ferro-apid/src/domains_net/qos.rs b/package/zte/zte-rs/crates/ferro-apid/src/domains_net/qos.rs
+index b8b45f37..ce23dcc8 100644
+--- a/package/zte/zte-rs/crates/ferro-apid/src/domains_net/qos.rs
++++ b/package/zte/zte-rs/crates/ferro-apid/src/domains_net/qos.rs
+@@ -1351,6 +1351,33 @@ pub fn handle_traffic_routing_set(
+         .or_else(|| extract_json_string(body, "cidr"))
+         .unwrap_or_else(|| "default".to_string());
+ 
++    if !matches!(action.as_str(), "save" | "delete") {
++        return HttpResponse::error_json(
++            400,
++            "VALIDATION_ERROR",
++            "action 仅支持 save 或 delete",
++            request_id,
++        );
++    }
++    if !crate::mwan_isp::is_valid_iface_name(&name) || name.len() > 64 {
++        return HttpResponse::error_json(400, "VALIDATION_ERROR", "无效的策略路由规则名 name", request_id);
++    }
++    if !crate::mwan_isp::is_valid_iface_name(&target_wan) {
++        return HttpResponse::error_json(400, "VALIDATION_ERROR", "无效的目标 WAN 接口 target_wan", request_id);
++    }
++    let m = match_expr.trim();
++    if m.is_empty()
++        || m.len() > 256
++        || m.chars().any(|c| c.is_control() || c == '\'' || c == '"' || c == '\\')
++    {
++        return HttpResponse::error_json(
++            400,
++            "VALIDATION_ERROR",
++            "无效的匹配表达式 match（禁止控制字符、引号或反斜杠，长度 1..=256）",
++            request_id,
++        );
++    }
++
+     let path = tx_state_dir.join("policy_routing.tsv");
+     let mut rows = load_tsv_rows(&path);
+     rows.retain(|r| r.first().map(|s| s.as_str()) != Some(name.as_str()));
+diff --git a/package/zte/zte-rs/crates/ferro-apid/src/domains_net/wan/dial.rs b/package/zte/zte-rs/crates/ferro-apid/src/domains_net/wan/dial.rs
+index 680c0218..060a12e7 100644
+--- a/package/zte/zte-rs/crates/ferro-apid/src/domains_net/wan/dial.rs
++++ b/package/zte/zte-rs/crates/ferro-apid/src/domains_net/wan/dial.rs
+@@ -125,6 +125,28 @@ pub(crate) fn execute_wan_redial(
+             request_id,
+         );
+     }
++    if matches!(name, "lan" | "loopback" | "wan_bridge" | "zx201_conduit")
++        || name.starts_with("zte_pon_")
++        || name == "br-lan"
++        || name == "pon"
++    {
++        return HttpResponse::error_json(
++            409,
++            "PROTECTED_MGMT_IFACE",
++            &format!("受管或核心接口 '{name}' 禁止一键重启/重拨"),
++            request_id,
++        );
++    }
++    let net_raw = fs::read_to_string(crate::wan_mode::network_uci_path(sysroot)).unwrap_or_default();
++    let net_doc = crate::wan_mode::UciDocument::parse_strict(&net_raw).unwrap_or_default();
++    if crate::domains_net::is_system_managed_iface(&net_doc, sysroot, name, Some(name)) {
++        return HttpResponse::error_json(
++            409,
++            "PROTECTED_MGMT_IFACE",
++            &format!("受管或核心接口 '{name}' 禁止一键重启/重拨"),
++            request_id,
++        );
++    }
+     if opt_sid == Some(0xffff) {
+         return HttpResponse::error_json(
+             400,
+diff --git a/package/zte/zte-rs/crates/ferro-apid/src/domains_net/wan/interfaces_set.rs b/package/zte/zte-rs/crates/ferro-apid/src/domains_net/wan/interfaces_set.rs
+index ba4e6046..f76886f0 100644
+--- a/package/zte/zte-rs/crates/ferro-apid/src/domains_net/wan/interfaces_set.rs
++++ b/package/zte/zte-rs/crates/ferro-apid/src/domains_net/wan/interfaces_set.rs
+@@ -30,6 +30,74 @@ use super::dial::{
+ };
+ use super::ubus::{fetch_live_ubus_interface_status, parse_firewall_zone_map};
+ 
++fn wan_netdev_exists(sysroot: Option<&Path>, dev: &str) -> bool {
++    let base = match sysroot {
++        Some(r) => r.join("sys/class/net"),
++        None => std::path::PathBuf::from("/sys/class/net"),
++    };
++    base.join(dev).exists()
++}
++
++fn validate_wan_device(
++    dev: &str,
++    board: &BoardCapabilities,
++    net_doc: &crate::wan_mode::UciDocument,
++    sysroot: Option<&Path>,
++) -> Result<(), String> {
++    let d = dev.trim();
++    if d.is_empty() {
++        return Ok(());
++    }
++    if matches!(d, "lo" | "loopback" | "br-lan" | "wan_bridge" | "zx201_conduit")
++        || d.starts_with("zte_pon_")
++    {
++        return Err(format!("受管/核心设备 '{d}' 不能作为 WAN 接口承载设备"));
++    }
++    // Existing UCI device section (e.g. VLAN/DSA/bridge declared in network UCI).
++    if net_doc.sections.iter().any(|s| {
++        s.stype == "device" && s.get_option("name") == Some(d)
++    }) {
++        return Ok(());
++    }
++    // PON logical devices (`pon` and `pon.<vid>`) are synthesized by the PON driver.
++    if d == "pon" || d.starts_with("pon.") {
++        return Ok(());
++    }
++    // UCI logical interface alias (`@wan`).
++    if let Some(target) = d.strip_prefix('@') {
++        if is_valid_uci_section(target) && target.starts_with("wan") {
++            return Ok(());
++        }
++        return Err(format!("不支持将设备别名 '{d}' 用作 WAN 承载设备"));
++    }
++    if !board.lan_ifnames.is_empty() && board.lan_ifnames.iter().any(|p| *p == d) {
++        return Ok(());
++    }
++    if wan_netdev_exists(sysroot, d) {
++        return Ok(());
++    }
++    if let Some((base, vid)) = d.split_once('.') {
++        let vlan_ok = !vid.is_empty() && vid.len() <= 4 && vid.chars().all(|c| c.is_ascii_digit());
++        let base_ok = (!board.lan_ifnames.is_empty() && board.lan_ifnames.iter().any(|p| *p == base))
++            || base == "pon"
++            || wan_netdev_exists(sysroot, base);
++        if vlan_ok && base_ok {
++            return Ok(());
++        }
++    }
++    if d.starts_with("lan") {
++        return Err(format!(
++            "物理网口 '{d}' 不存在于当前机型（支持: {}）",
++            if board.lan_ifnames.is_empty() {
++                "自动".to_string()
++            } else {
++                board.lan_ifnames.join("/")
++            }
++        ));
++    }
++    Err(format!("设备 '{d}' 不存在或不受支持"))
++}
++
+ fn read_network_doc_lenient(sysroot: Option<&Path>, live: bool) -> crate::wan_mode::UciDocument {
+     if live || sysroot.is_some() {
+         let raw = std::fs::read_to_string(crate::wan_mode::network_uci_path(sysroot))
+@@ -848,6 +916,9 @@ pub fn handle_wan_interfaces_set_with_sysroot(
+                         request_id,
+                     );
+                 }
++                if let Err(msg) = validate_wan_device(dev, board, &net_doc, sysroot) {
++                    return HttpResponse::error_json(400, "VALIDATION_ERROR", &msg, request_id);
++                }
+             }
+             let ipaddr_opt = extract_json_string(body, "ipaddr");
+             let netmask_opt = extract_json_string(body, "netmask");
+diff --git a/package/zte/zte-rs/crates/ferro-apid/src/domains_net/wan/iptv.rs b/package/zte/zte-rs/crates/ferro-apid/src/domains_net/wan/iptv.rs
+index b6727f16..ef59ec60 100644
+--- a/package/zte/zte-rs/crates/ferro-apid/src/domains_net/wan/iptv.rs
++++ b/package/zte/zte-rs/crates/ferro-apid/src/domains_net/wan/iptv.rs
+@@ -201,6 +201,24 @@ fn collect_br_lan_base_ports(
+     ports
+ }
+ 
++fn is_valid_iptv_board_port(board: &BoardCapabilities, p: &str) -> bool {
++    let t = p.trim();
++    if t.is_empty()
++        || matches!(t, "lo" | "loopback" | "br-lan" | "br-iptv" | "pon" | "wan" | "wan6")
++        || t.starts_with("br-")
++        || t.starts_with("pon")
++        || t.starts_with("wan")
++        || t.starts_with("pppoe")
++        || t.starts_with("zte-")
++    {
++        return false;
++    }
++    if !board.lan_ifnames.is_empty() {
++        return board.lan_ifnames.iter().any(|x| *x == t);
++    }
++    true
++}
++
+ fn read_uci_lan_ports(sec: Option<&UciSection>) -> Vec<String> {
+     let mut list = Vec::new();
+     if let Some(s) = sec {
+@@ -716,6 +734,10 @@ pub fn handle_wan_iptv_get(
+             list
+         }
+     };
++    let lan_ports: Vec<String> = lan_ports
++        .into_iter()
++        .filter(|p| is_valid_iptv_board_port(board, p))
++        .collect();
+     let available_lan_ports = discover_iptv_lan_ports(board, sysroot, &net_uci, sec);
+     let out_auth_type: &'static str = if let Some(at) = persisted.get("auth_type") {
+         let low = at.trim().to_ascii_lowercase();
+@@ -1261,6 +1283,21 @@ pub fn handle_wan_iptv_set(
+                     request_id,
+                 );
+             }
++            if !is_valid_iptv_board_port(board, p) {
++                return HttpResponse::error_json(
++                    400,
++                    "VALIDATION_ERROR",
++                    &format!(
++                        "IPTV 专口 '{p}' 不存在于当前机型物理 LAN 口（支持: {}）",
++                        if board.lan_ifnames.is_empty() {
++                            "自动".to_string()
++                        } else {
++                            board.lan_ifnames.join("/")
++                        }
++                    ),
++                    request_id,
++                );
++            }
+         }
+     }
+     if let Some(ref preset) = preset_opt {
+@@ -1951,7 +1988,10 @@ pub fn handle_wan_iptv_set(
+ 
+         let effective_lan_ports = lan_ports_opt
+             .clone()
+-            .unwrap_or_else(|| read_uci_lan_ports(existing_iptv_sec));
++            .unwrap_or_else(|| read_uci_lan_ports(existing_iptv_sec))
++            .into_iter()
++            .filter(|p| is_valid_iptv_board_port(board, p))
++            .collect::<Vec<_>>();
+         let br_lan_ports = collect_br_lan_base_ports(sysroot_opt, &net_doc);
+         let pulls_br_lan_port = live_effective_enabled
+             && effective_uci_mode == "ipoe_bridge"
+diff --git a/package/zte/zte-rs/crates/ferro-apid/src/domains_ops/security.rs b/package/zte/zte-rs/crates/ferro-apid/src/domains_ops/security.rs
+index e458796d..5f7dbea8 100644
+--- a/package/zte/zte-rs/crates/ferro-apid/src/domains_ops/security.rs
++++ b/package/zte/zte-rs/crates/ferro-apid/src/domains_ops/security.rs
+@@ -128,6 +128,24 @@ fn commit_firewall_uci(
+     }
+ }
+ 
++fn firewall_zone_names(sysroot: Option<&Path>) -> Vec<String> {
++    let raw = fs::read_to_string(resolve_in_sysroot(sysroot, "/etc/config/firewall")).unwrap_or_default();
++    if raw.trim().is_empty() {
++        return Vec::new();
++    }
++    UciDoc::parse(&raw)
++        .sections
++        .iter()
++        .filter(|s| s.stype == "zone")
++        .filter_map(|s| s.get_option("name").map(str::trim).filter(|n| !n.is_empty()).map(str::to_string))
++        .collect()
++}
++
++fn firewall_zone_exists(zones: &[String], name: &str) -> bool {
++    let z = name.trim();
++    zones.is_empty() || matches!(z, "*" | "any") || zones.iter().any(|x| x == z)
++}
++
+ fn parse_fullcone_enabled(sec: &UciSection) -> bool {
+     matches!(sec.opt("fullcone"), Some("1" | "2" | "true" | "yes" | "on"))
+ }
+@@ -310,7 +328,12 @@ pub fn handle_security_firewall_get(
+     w.kv_str("input", defaults.and_then(|d| d.opt("input")).unwrap_or("ACCEPT"));
+     w.kv_str("output", defaults.and_then(|d| d.opt("output")).unwrap_or("ACCEPT"));
+     w.kv_str("forward", defaults.and_then(|d| d.opt("forward")).unwrap_or("REJECT"));
+-    w.kv_bool("synflood_protect", defaults.map(|d| d.opt_bool("synflood_protect", true)).unwrap_or(true));
++    w.kv_bool(
++        "synflood_protect",
++        defaults
++            .map(|d| d.opt_bool("syn_flood", d.opt_bool("synflood_protect", true)))
++            .unwrap_or(true),
++    );
+     w.kv_bool("flow_offloading", defaults.map(|d| d.opt_bool("flow_offloading", false)).unwrap_or(false));
+     w.kv_bool("flow_offloading_hw", defaults.map(|d| d.opt_bool("flow_offloading_hw", false)).unwrap_or(false));
+     w.kv_bool("flow_offloading_xfrm", defaults.is_some_and(|d| d.opt_bool("flow_offloading_xfrm", false)));
+@@ -410,6 +433,15 @@ pub fn handle_security_firewall_post(
+             if !is_valid_uci_ident(&src) {
+                 return HttpResponse::error_json(400, "VALIDATION_ERROR", "无效的出站区域 src", request_id);
+             }
++            let zones = firewall_zone_names(sysroot_opt);
++            if !firewall_zone_exists(&zones, &src) {
++                return HttpResponse::error_json(
++                    400,
++                    "VALIDATION_ERROR",
++                    &format!("防火墙区域 '{src}' 不存在于当前配置"),
++                    request_id,
++                );
++            }
+             if !is_valid_fw_proto(&proto) {
+                 return HttpResponse::error_json(400, "VALIDATION_ERROR", "无效的协议 proto", request_id);
+             }
+@@ -762,11 +794,22 @@ pub fn handle_security_firewall_post(
+             }
+         }
+         for key in ["synflood_protect", "flow_offloading", "flow_offloading_hw"] {
+-            if let Some(v) = extract_json_bool_flex(body, key) {
+-                sec.set_option(key, if v { "1" } else { "0" });
+-                if key.starts_with("flow_offloading") {
+-                    touches_core_default = true;
++            let val = if key == "synflood_protect" {
++                extract_json_bool_flex(body, key)
++                    .or_else(|| extract_json_bool_flex(body, "syn_flood"))
++            } else {
++                extract_json_bool_flex(body, key)
++            };
++            if let Some(v) = val {
++                // OpenWrt firewall4 consumes `syn_flood`; keep the JSON field
++                // `synflood_protect` for API compatibility but write the
++                // canonical UCI option (and drop the ignored legacy spelling).
++                let uci_key = if key == "synflood_protect" { "syn_flood" } else { key };
++                if uci_key == "syn_flood" {
++                    sec.delete_option("synflood_protect");
+                 }
++                sec.set_option(uci_key, if v { "1" } else { "0" });
++                touches_core_default = true;
+             }
+         }
+         if let Some(v) = extract_json_bool_flex(body, "fullcone") {
+@@ -787,7 +830,13 @@ pub fn handle_security_firewall_post(
+             }
+         }
+         for key in ["synflood_protect", "flow_offloading", "flow_offloading_hw"] {
+-            if let Some(v) = extract_json_bool_flex(body, key) {
++            let val = if key == "synflood_protect" {
++                extract_json_bool_flex(body, key)
++                    .or_else(|| extract_json_bool_flex(body, "syn_flood"))
++            } else {
++                extract_json_bool_flex(body, key)
++            };
++            if let Some(v) = val {
+                 map.insert(
+                     key.to_string(),
+                     if v { "true" } else { "false" }.to_string(),
+@@ -942,6 +991,14 @@ pub fn handle_security_nat_post(
+         if !is_valid_uci_ident(&src_zone) {
+             return HttpResponse::error_json(400, "VALIDATION_ERROR", "无效的 DMZ 入站区域 src_zone", request_id);
+         }
++        if !firewall_zone_exists(&firewall_zone_names(sysroot_opt), &src_zone) {
++            return HttpResponse::error_json(
++                400,
++                "VALIDATION_ERROR",
++                &format!("DMZ 入站区域 '{src_zone}' 不存在于当前防火墙配置"),
++                request_id,
++            );
++        }
+         if enabled && dest_ip.parse::<std::net::Ipv4Addr>().is_err() {
+             return HttpResponse::error_json(
+                 400,
+@@ -1098,6 +1155,15 @@ pub fn handle_security_nat_post(
+                 request_id,
+             );
+         }
++        let zones = firewall_zone_names(sysroot_opt);
++        if !firewall_zone_exists(&zones, &src) || !firewall_zone_exists(&zones, &dest) {
++            return HttpResponse::error_json(
++                400,
++                "VALIDATION_ERROR",
++                &format!("端口转发引用的防火墙区域不存在（可用区域: {}）", zones.join("/")),
++                request_id,
++            );
++        }
+         if src_dport.is_empty() || !is_valid_port_spec(&src_dport) {
+             return HttpResponse::error_json(
+                 400,
+@@ -1384,6 +1450,7 @@ pub fn handle_security_rules_mut(
+         .map(|s| normalize_multi_port_spec(s.trim()))
+         .unwrap_or_default();
+     let enabled = extract_json_bool_flex(body, "enabled").unwrap_or(true);
++    let zones_early = firewall_zone_names(resolve_tx_target(tx_state_dir).sysroot_opt());
+ 
+     if action != "delete" {
+         if !is_safe_uci_value(&name) {
+@@ -1418,6 +1485,17 @@ pub fn handle_security_rules_mut(
+                 request_id,
+             );
+         }
++        let zones = &zones_early;
++        if (!src.is_empty() && !firewall_zone_exists(zones, &src))
++            || (!dest.is_empty() && !firewall_zone_exists(zones, &dest))
++        {
++            return HttpResponse::error_json(
++                400,
++                "VALIDATION_ERROR",
++                &format!("防火墙区域不存在（可用区域: {}）", zones.join("/")),
++                request_id,
++            );
++        }
+         if !proto.is_empty() && !is_valid_fw_proto(&proto) {
+             return HttpResponse::error_json(
+                 400,
+@@ -3497,4 +3575,49 @@ config zone 'wan'
+ 
+         let _ = fs::remove_dir_all(&dir);
+     }
++
++    #[test]
++    fn firewall_defaults_read_and_write_canonical_syn_flood() {
++        let dir = tmp_dir("fw_syn_flood");
++        let sysroot = dir.join("sys");
++        let tx_state = sysroot.join("run/zwrt/tx");
++        fs::create_dir_all(sysroot.join("etc/config")).unwrap();
++        fs::create_dir_all(&tx_state).unwrap();
++        let board = BoardCapabilities::f7005mv3();
++        let fw_path = sysroot.join("etc/config/firewall");
++        fs::write(
++            &fw_path,
++            "config defaults\n\toption input 'REJECT'\n\toption output 'ACCEPT'\n\toption forward 'REJECT'\n\toption syn_flood '0'\n\nconfig zone 'lan'\n\toption name 'lan'\n\tlist network 'lan'\n\toption input 'ACCEPT'\n\toption output 'ACCEPT'\n\toption forward 'ACCEPT'\n",
++        )
++        .unwrap();
++
++        let get0 = resp_body(&handle_security_firewall_get(Some(&sysroot), 1, &board));
++        assert!(get0.contains(r#""synflood_protect":false"#), "{get0}");
++
++        let on = handle_security_firewall_post(
++            &make_post("/api/security/firewall", r#"{"synflood_protect":true}"#),
++            &tx_state,
++            &board,
++            "syn-on",
++        );
++        assert_eq!(on.status, 200, "{}", resp_body(&on));
++        let fw_on = fs::read_to_string(&fw_path).unwrap();
++        assert!(fw_on.contains("option syn_flood '1'"), "{fw_on}");
++        assert!(!fw_on.contains("option synflood_protect"), "{fw_on}");
++        let get1 = resp_body(&handle_security_firewall_get(Some(&sysroot), 1, &board));
++        assert!(get1.contains(r#""synflood_protect":true"#), "{get1}");
++
++        let off = handle_security_firewall_post(
++            &make_post("/api/security/firewall", r#"{"syn_flood":false}"#),
++            &tx_state,
++            &board,
++            "syn-off",
++        );
++        assert_eq!(off.status, 200, "{}", resp_body(&off));
++        let fw_off = fs::read_to_string(&fw_path).unwrap();
++        assert!(fw_off.contains("option syn_flood '0'"), "{fw_off}");
++        let get2 = resp_body(&handle_security_firewall_get(Some(&sysroot), 1, &board));
++        assert!(get2.contains(r#""synflood_protect":false"#), "{get2}");
++        let _ = fs::remove_dir_all(&dir);
++    }
+ }
+diff --git a/package/zte/zte-rs/crates/ferro-apid/src/domains_ops/services.rs b/package/zte/zte-rs/crates/ferro-apid/src/domains_ops/services.rs
+index 1a77abcb..07b9d72c 100644
+--- a/package/zte/zte-rs/crates/ferro-apid/src/domains_ops/services.rs
++++ b/package/zte/zte-rs/crates/ferro-apid/src/domains_ops/services.rs
+@@ -29,6 +29,25 @@ use super::shared::{
+ 
+ static TOOL_RUNNING: AtomicBool = AtomicBool::new(false);
+ 
++fn network_iface_exists(sysroot: Option<&Path>, name: &str) -> bool {
++    let raw = fs::read_to_string(resolve_in_sysroot(sysroot, "/etc/config/network")).unwrap_or_default();
++    if raw.trim().is_empty() {
++        return true;
++    }
++    UciDoc::parse(&raw)
++        .sections
++        .iter()
++        .any(|s| s.stype == "interface" && s.name.as_deref() == Some(name))
++}
++
++fn dhcp_pool_name_allowed(name: &str) -> bool {
++    !matches!(name, "loopback" | "wan_bridge" | "zx201_conduit")
++        && !name.starts_with("wan")
++        && !name.starts_with("pon")
++        && !name.starts_with("zte_pon_")
++        && name != "br-lan"
++}
++
+ struct ToolSlotGuard;
+ impl Drop for ToolSlotGuard {
+     fn drop(&mut self) {
+@@ -821,6 +840,14 @@ pub fn handle_services_dhcp_post(
+                 request_id,
+             );
+         }
++        if !dhcp_pool_name_allowed(&pool_name) || !network_iface_exists(sysroot_opt, &pool_name) {
++            return HttpResponse::error_json(
++                400,
++                "VALIDATION_ERROR",
++                &format!("DHCP 地址池 '{pool_name}' 不是当前网络中可用的 LAN 接口"),
++                request_id,
++            );
++        }
+         let start = extract_json_u64_flex(body, "start");
+         let limit = extract_json_u64_flex(body, "limit");
+         let leasetime = extract_json_string(body, "leasetime");
+@@ -2371,6 +2398,14 @@ pub fn handle_services_routes_post(
+             if !is_valid_uci_ident(&iface) {
+                 return HttpResponse::error_json(400, "VALIDATION_ERROR", "无效的接口名 interface", request_id);
+             }
++            if !network_iface_exists(sysroot_opt, &iface) {
++                return HttpResponse::error_json(
++                    400,
++                    "VALIDATION_ERROR",
++                    &format!("IPv6 静态路由接口 '{iface}' 不存在于 /etc/config/network"),
++                    request_id,
++                );
++            }
+             if !is_valid_ipv6_or_cidr(&target6) {
+                 return HttpResponse::error_json(
+                     400,
+@@ -2579,6 +2614,14 @@ pub fn handle_services_routes_post(
+                 request_id,
+             );
+         }
++        if !network_iface_exists(sysroot_opt, &iface) {
++            return HttpResponse::error_json(
++                400,
++                "VALIDATION_ERROR",
++                &format!("IPv4 静态路由接口 '{iface}' 不存在于 /etc/config/network"),
++                request_id,
++            );
++        }
+         if target_ip.parse::<std::net::Ipv4Addr>().is_err() {
+             return HttpResponse::error_json(
+                 400,
+@@ -2966,6 +3009,7 @@ fn handle_services_ddns_post_with_cfg(
+     let interface_opt = extract_json_string(body, "interface")
+         .map(|s| s.trim().to_string())
+         .filter(|s| !s.is_empty());
++    let ddns_target_early = resolve_tx_target(tx_state_dir);
+     let ip_source_opt = extract_json_string(body, "ip_source")
+         .map(|s| s.trim().to_ascii_lowercase())
+         .filter(|s| !s.is_empty());
+@@ -2979,6 +3023,14 @@ fn handle_services_ddns_post_with_cfg(
+                     request_id,
+                 );
+             }
++            if !network_iface_exists(ddns_target_early.sysroot_opt(), iface) {
++                return HttpResponse::error_json(
++                    400,
++                    "VALIDATION_ERROR",
++                    &format!("DDNS 接口 '{iface}' 不存在于 /etc/config/network"),
++                    request_id,
++                );
++            }
+         }
+         if let Some(ref src) = ip_source_opt {
+             if !matches!(src.as_str(), "network" | "web" | "interface" | "script") {
+diff --git a/package/zte/zte-rs/crates/ferro-apid/src/domains_ops/system/backup.rs b/package/zte/zte-rs/crates/ferro-apid/src/domains_ops/system/backup.rs
+index 365bea2b..d2816d9c 100644
+--- a/package/zte/zte-rs/crates/ferro-apid/src/domains_ops/system/backup.rs
++++ b/package/zte/zte-rs/crates/ferro-apid/src/domains_ops/system/backup.rs
+@@ -9,8 +9,9 @@
+ 
+ use std::fs::{self, OpenOptions};
+ use std::io::Write;
+-use std::os::unix::fs::PermissionsExt;
+-use std::path::Path;
++use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
++use std::path::{Path, PathBuf};
++use std::sync::atomic::{AtomicU64, Ordering};
+ use std::sync::Mutex;
+ use std::thread;
+ use std::time::Duration;
+@@ -39,6 +40,30 @@ const BACKUP_RESTORE_PART_NAME: &str = ".ferro-restore.tar.gz.part";
+ const REBOOT_AFTER_RESTORE_CMD: &str = "sync && sleep 2 && /sbin/reboot";
+ 
+ static BACKUP_OP_LOCK: Mutex<()> = Mutex::new(());
++static PRIVATE_DIR_SEQ: AtomicU64 = AtomicU64::new(1);
++
++/// Create a unique root-only work directory instead of writing predictable filenames into shared /tmp.
++fn make_private_workdir(work_dir: &Path) -> Result<PathBuf, String> {
++    let seq = PRIVATE_DIR_SEQ.fetch_add(1, Ordering::Relaxed);
++    let dir = work_dir.join(format!(
++        "ferro-backup-{}-{}-{}",
++        std::process::id(),
++        monotonic_ms(),
++        seq
++    ));
++    fs::DirBuilder::new()
++        .mode(0o700)
++        .create(&dir)
++        .map_err(|e| format!("创建私有备份临时目录失败: {e}"))?;
++    Ok(dir)
++}
++
++struct PrivateDirGuard(PathBuf);
++impl Drop for PrivateDirGuard {
++    fn drop(&mut self) {
++        let _ = fs::remove_dir_all(&self.0);
++    }
++}
+ 
+ pub(super) fn has_gzip_magic(bytes: &[u8]) -> bool {
+     bytes.len() >= 2 && bytes[0] == 0x1f && bytes[1] == 0x8b
+@@ -88,8 +113,12 @@ pub(super) fn backup_archive_impl(
+     archive_builder: fn(&Path) -> Result<(), String>,
+ ) -> HttpResponse {
+     let _guard = BACKUP_OP_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+-    let tmp_path = work_dir.join(BACKUP_ARCHIVE_TMP_NAME);
+-    let _ = fs::remove_file(&tmp_path);
++    let pdir = match make_private_workdir(work_dir) {
++        Ok(d) => d,
++        Err(e) => return HttpResponse::error_json(500, "INTERNAL_ERROR", &e, request_id),
++    };
++    let _pdir_guard = PrivateDirGuard(pdir.clone());
++    let tmp_path = pdir.join(BACKUP_ARCHIVE_TMP_NAME);
+ 
+     if let Err(msg) = archive_builder(&tmp_path) {
+         let _ = fs::remove_file(&tmp_path);
+@@ -225,18 +254,20 @@ pub(super) fn backup_restore_impl(
+             request_id,
+         );
+     }
+-    let part_path = work_dir.join(BACKUP_RESTORE_PART_NAME);
+-    let restore_path = work_dir.join(BACKUP_RESTORE_TMP_NAME);
+-    let _ = fs::remove_file(&part_path);
+-    let _ = fs::remove_file(&restore_path);
++    let pdir = match make_private_workdir(work_dir) {
++        Ok(d) => d,
++        Err(e) => return HttpResponse::error_json(500, "INTERNAL_ERROR", &e, request_id),
++    };
++    let _pdir_guard = PrivateDirGuard(pdir.clone());
++    let part_path = pdir.join(BACKUP_RESTORE_PART_NAME);
++    let restore_path = pdir.join(BACKUP_RESTORE_TMP_NAME);
+ 
+     let write_res = (|| -> std::io::Result<()> {
+         let mut f = OpenOptions::new()
+-            .create(true)
+-            .truncate(true)
++            .create_new(true)
+             .write(true)
++            .mode(0o600)
+             .open(&part_path)?;
+-        let _ = fs::set_permissions(&part_path, fs::Permissions::from_mode(0o600));
+         f.write_all(&req.body)?;
+         f.sync_all()?;
+         fs::rename(&part_path, &restore_path)?;
+diff --git a/package/zte/zte-rs/crates/ferro-apid/src/pkg_mgr.rs b/package/zte/zte-rs/crates/ferro-apid/src/pkg_mgr.rs
+index 97e26478..7ff69240 100644
+--- a/package/zte/zte-rs/crates/ferro-apid/src/pkg_mgr.rs
++++ b/package/zte/zte-rs/crates/ferro-apid/src/pkg_mgr.rs
+@@ -12,9 +12,11 @@
+ 
+ use std::collections::{HashMap, HashSet};
+ use std::fs;
++use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+ use std::os::unix::process::CommandExt;
+ use std::path::{Path, PathBuf};
+ use std::process::{Command, Stdio};
++use std::sync::atomic::{AtomicU64, Ordering};
+ use std::sync::Mutex;
+ 
+ use ferro_common::atomic_io::write_atomic_str;
+@@ -2128,8 +2130,23 @@ pub fn handle_system_packages_upload(
+         }
+     }
+ 
+-    let stage_dir = resolve_path(sysroot, "/tmp/ferro-apk-upload");
+-    if let Err(e) = fs::create_dir_all(&stage_dir) {
++    static APK_STAGE_SEQ: AtomicU64 = AtomicU64::new(1);
++    let tmp_root = resolve_path(sysroot, "/tmp");
++    if let Err(e) = fs::create_dir_all(&tmp_root) {
++        return HttpResponse::error_json(
++            500,
++            "IO_ERROR",
++            &format!("无法创建临时目录: {e}"),
++            request_id,
++        );
++    }
++    let stage_dir = tmp_root.join(format!(
++        "ferro-apk-{}-{}-{}",
++        std::process::id(),
++        monotonic_ms(),
++        APK_STAGE_SEQ.fetch_add(1, Ordering::Relaxed)
++    ));
++    if let Err(e) = fs::DirBuilder::new().mode(0o700).create(&stage_dir) {
+         return HttpResponse::error_json(
+             500,
+             "IO_ERROR",
+@@ -2137,10 +2154,21 @@ pub fn handle_system_packages_upload(
+             request_id,
+         );
+     }
++    struct ApkStageGuard(PathBuf);
++    impl Drop for ApkStageGuard {
++        fn drop(&mut self) {
++            let _ = fs::remove_dir_all(&self.0);
++        }
++    }
++    let _stage_guard = ApkStageGuard(stage_dir.clone());
+     let stage_path = stage_dir.join(&base_name);
+-    let _ = fs::remove_file(&stage_path);
+-    if let Err(e) = fs::write(&stage_path, &req.body) {
+-        let _ = fs::remove_file(&stage_path);
++    let write_res = fs::OpenOptions::new()
++        .create_new(true)
++        .write(true)
++        .mode(0o600)
++        .open(&stage_path)
++        .and_then(|mut f| std::io::Write::write_all(&mut f, &req.body));
++    if let Err(e) = write_res {
+         return HttpResponse::error_json(
+             500,
+             "IO_ERROR",
+diff --git a/package/zte/zte-rs/crates/ferro-apid/src/sec_guard.rs b/package/zte/zte-rs/crates/ferro-apid/src/sec_guard.rs
+index b616a6a3..befb3999 100644
+--- a/package/zte/zte-rs/crates/ferro-apid/src/sec_guard.rs
++++ b/package/zte/zte-rs/crates/ferro-apid/src/sec_guard.rs
+@@ -1759,6 +1759,31 @@ pub fn handle_security_lan_guard_post(
+ 
+     let lan_dev = resolve_lan_device(sysroot);
+     let available_ports = discover_lan_bridge_ports(sysroot, &lan_dev);
++    let allowed_trusted: BTreeSet<&str> = available_ports
++        .iter()
++        .map(String::as_str)
++        .chain(board.lan_ifnames.iter().copied())
++        .collect();
++    if let Some(bad) = next
++        .trusted_ports
++        .iter()
++        .find(|p| !allowed_trusted.contains(p.as_str()))
++    {
++        return HttpResponse::error_json(
++            400,
++            "INVALID_LAN_GUARD_CONFIG",
++            &format!(
++                "trusted_ports 包含当前机型不存在的网口 '{}'（支持: {}）",
++                bad,
++                if allowed_trusted.is_empty() {
++                    "自动".to_string()
++                } else {
++                    allowed_trusted.iter().copied().collect::<Vec<_>>().join("/")
++                }
++            ),
++            req_id,
++        );
++    }
+     let static_arp_entries = collect_dhcp_static_arp_entries(sysroot);
+ 
+     let mut inet_snippet = render_inet_nft_snippet(&next, &caps, &lan_dev);
+diff --git a/package/zte/zte-rs/crates/ferro-apid/src/setup_wizard/optimize.rs b/package/zte/zte-rs/crates/ferro-apid/src/setup_wizard/optimize.rs
+index 4905c495..bff08778 100644
+--- a/package/zte/zte-rs/crates/ferro-apid/src/setup_wizard/optimize.rs
++++ b/package/zte/zte-rs/crates/ferro-apid/src/setup_wizard/optimize.rs
+@@ -650,6 +650,27 @@ pub fn handle_setup_optimize(
+             let mut err_msg = String::new();
+             let mut pon_turned_off = false;
+             if live {
++                // Pre-validate the selected physical port before touching anything: it must be a
++                // real board LAN port, not stolen by IPTV, and must not be the only online LAN
++                // link (moving it into WAN would immediately cut Web/SSH management access).
++                let port = eth_wan_port.trim();
++                if port.is_empty()
++                    || matches!(port, "br-lan" | "lo" | "loopback" | "wan_bridge" | "zx201_conduit")
++                    || port.starts_with("pon")
++                    || port.starts_with("zte_pon_")
++                {
++                    err_msg = format!("无效的以太网 WAN 口 '{port}'");
++                } else if !board.lan_ifnames.is_empty()
++                    && !board.lan_ifnames.iter().any(|p| *p == port)
++                {
++                    err_msg = format!(
++                        "网口 '{port}' 不存在于当前机型（支持: {}）",
++                        board.lan_ifnames.join("/")
++                    );
++                }
++                if !err_msg.is_empty() {
++                    ok = false;
++                } else {
+                 let res = (|| -> Result<(), String> {
+                     let _net_guard = crate::wan_mode::lock_network_write(None)?;
+                     let mut net_pkg = ferro_common::uci::UciPackage::load(Path::new("/"), "network")
+@@ -719,6 +740,29 @@ pub fn handle_setup_optimize(
+                         if ports.is_empty() {
+                             return Err("无法移出最后一个局域网口，以免管理后台失联".to_string());
+                         }
++                        let any_remaining_up = ports.iter().any(|p| {
++                            std::fs::read_to_string(format!("/sys/class/net/{p}/carrier"))
++                                .map(|s| s.trim() == "1")
++                                .unwrap_or(false)
++                        });
++                        if !any_remaining_up {
++                            return Err(format!(
++                                "所选网口 '{eth_wan_port}' 是当前唯一在线的管理 LAN 口，移出 br-lan 会导致管理后台失联；请先接通另一局域网口或改选其他网口"
++                            ));
++                        }
++                        if let Ok(iptv_pkg) = ferro_common::uci::UciPackage::load_or_empty(Path::new("/"), "zte_iptv") {
++                            if let Some(sec) = iptv_pkg.section_by_name("main") {
++                                let used = sec
++                                    .get_list("lan_ports")
++                                    .into_iter()
++                                    .any(|p| p.trim() == eth_wan_port);
++                                if used {
++                                    return Err(format!(
++                                        "网口 '{eth_wan_port}' 已被 IPTV 专网占用，请先在其他页面释放该口"
++                                    ));
++                                }
++                            }
++                        }
+                         let refs: Vec<&str> = ports.iter().map(String::as_str).collect();
+                         net_pkg.set_list(bref, "ports", &refs);
+                     }
+@@ -761,6 +805,7 @@ pub fn handle_setup_optimize(
+                 } else {
+                     need_network_reload = true;
+                 }
++                }
+             } else if disable_pon_req {
+                 pon_turned_off = true;
+             }
+diff --git a/package/zte/zte-rs/crates/ferro-apid/src/snapshot.rs b/package/zte/zte-rs/crates/ferro-apid/src/snapshot.rs
+index cd0a6e09..68941bd7 100644
+--- a/package/zte/zte-rs/crates/ferro-apid/src/snapshot.rs
++++ b/package/zte/zte-rs/crates/ferro-apid/src/snapshot.rs
+@@ -4673,7 +4673,8 @@ mod tests {
+         assert_eq!(opt_resp.status, 200);
+         let opt_body = String::from_utf8(opt_resp.body).unwrap();
+         assert!(opt_body.contains(r#""ok":true"#), "{opt_body}");
+-        assert!(opt_body.contains("纯有线机型"), "{opt_body}");
++        assert!(!opt_body.contains(r#""id":"wifi""#), "{opt_body}");
++        assert!(!opt_body.contains("无线满速"), "{opt_body}");
+         assert!(!dir.join("etc/config/wireless").exists());
+ 
+         // 6. OTA status & apply guard accept matching F7015TV3 compat 1.0 and reject cross-board
+@@ -5412,7 +5413,8 @@ mtd4: 0f5c0000 00020000 \"ubi_device\"\n";
+         );
+         assert_eq!(opt_1500.status, 200);
+         let opt_body = String::from_utf8_lossy(&opt_1500.body);
+-        assert!(opt_body.contains("纯有线机型"), "{opt_body}");
++        assert!(!opt_body.contains(r#""id":"wifi""#), "{opt_body}");
++        assert!(!opt_body.contains("无线满速"), "{opt_body}");
+ 
+         // OTA apply guard accepts *-sysupgrade.itb and rejects *-recovery.itb on FitblkSingleUbi
+         let ota_ok = crate::backend::handle_ota_apply_guard(
+diff --git a/package/zte/zte-rs/crates/ferro-apid/src/zmesh/actions.rs b/package/zte/zte-rs/crates/ferro-apid/src/zmesh/actions.rs
+index f805eb9a..8ef7fefa 100644
+--- a/package/zte/zte-rs/crates/ferro-apid/src/zmesh/actions.rs
++++ b/package/zte/zte-rs/crates/ferro-apid/src/zmesh/actions.rs
+@@ -3174,6 +3174,15 @@ pub fn handle_wireless_mesh_post(
+     board: &BoardCapabilities,
+     request_id: &str,
+ ) -> HttpResponse {
++    if !board.has_wifi {
++        return HttpResponse::error_json_reason(
++            409,
++            "BOARD_CAPABILITY_UNSUPPORTED",
++            "当前板型为纯有线机型（无无线硬件），不支持 EasyMesh/ZMesh 组网配置",
++            request_id,
++            "wired_only_board_no_wifi",
++        );
++    }
+     let body = std::str::from_utf8(&req.body).unwrap_or("");
+     let action = extract_json_string(body, "action").unwrap_or_else(|| "save".to_string());
+ 
+diff --git a/package/zte/zte-rs/crates/zte-pon-core/src/pon_shm/engine.rs b/package/zte/zte-rs/crates/zte-pon-core/src/pon_shm/engine.rs
+index 0f6c3a92..3ddf20e2 100644
+--- a/package/zte/zte-rs/crates/zte-pon-core/src/pon_shm/engine.rs
++++ b/package/zte/zte-rs/crates/zte-pon-core/src/pon_shm/engine.rs
+@@ -628,36 +628,55 @@ impl ShmEngine {
+     }
+ 
+     fn sample_ports(&mut self, pon_dev: &str, now_ms: u64) {
+-        const LAN_DEVS: [&str; 5] = ["lan1", "lan2", "lan3", "lan4", "lan5"];
+-        const LAN_CAPS: [&str; 5] = ["2.5G", "1G", "1G", "1G", "1G"];
++        // Discover real LAN netdevs instead of assuming G100S's five ports: F7005MV3
++        // has only lan1..lan4, and publishing a phantom lan5 confuses port matrices.
++        let mut lan_names: Vec<String> = Vec::new();
++        if let Ok(rd) = fs::read_dir(sysfs::resolve_path("/sys/class/net")) {
++            let mut found: Vec<(u32, String)> = Vec::new();
++            for ent in rd.flatten() {
++                let name = ent.file_name().to_string_lossy().to_string();
++                if let Some(rest) = name.strip_prefix("lan") {
++                    if !rest.is_empty() && rest.bytes().all(|b| b.is_ascii_digit()) {
++                        if let Ok(n) = rest.parse::<u32>() {
++                            found.push((n, name));
++                        }
++                    }
++                }
++            }
++            found.sort_by_key(|(n, _)| *n);
++            lan_names.extend(found.into_iter().map(|(_, name)| name));
++        }
++        if lan_names.is_empty() {
++            for n in 1..=4 {
++                lan_names.push(format!("lan{n}"));
++            }
++        }
+ 
+         let p0 = if pon_dev.is_empty() { "pon" } else { pon_dev };
+-        let pnames: [&str; ZTE_PON_SHM_MAX_PORTS] = [
+-            p0,
+-            LAN_DEVS[0],
+-            LAN_DEVS[1],
+-            LAN_DEVS[2],
+-            LAN_DEVS[3],
+-            LAN_DEVS[4],
+-        ];
+-        let pcaps: [&str; ZTE_PON_SHM_MAX_PORTS] = [
+-            "10G/2.5G",
+-            LAN_CAPS[0],
+-            LAN_CAPS[1],
+-            LAN_CAPS[2],
+-            LAN_CAPS[3],
+-            LAN_CAPS[4],
+-        ];
+-
+-        self.stage.port_count = ZTE_PON_SHM_MAX_PORTS as u8;
++        let mut names: Vec<(String, &'static str)> = Vec::with_capacity(ZTE_PON_SHM_MAX_PORTS);
++        names.push((p0.to_string(), "10G/2.5G"));
++        for (i, lan) in lan_names
++            .into_iter()
++            .take(ZTE_PON_SHM_MAX_PORTS.saturating_sub(1))
++            .enumerate()
++        {
++            let cap = if i == 0 { "2.5G" } else { "1G" };
++            names.push((lan, cap));
++        }
++        self.stage.port_count = names.len() as u8;
++
+         for idx in 0..ZTE_PON_SHM_MAX_PORTS {
+             let pt = &mut self.stage.ports[idx];
+             let pv = &mut self.port_prev[idx];
+             *pt = zte_pon_shm_port::default();
+-            copy_str_to_buf(&mut pt.name, pnames[idx]);
+-            copy_str_to_buf(&mut pt.cap, pcaps[idx]);
++            let Some((pname, pcap)) = names.get(idx) else {
++                pv.valid = false;
++                continue;
++            };
++            copy_str_to_buf(&mut pt.name, pname);
++            copy_str_to_buf(&mut pt.cap, pcap);
+ 
+-            let net_base = format!("/sys/class/net/{}", pnames[idx]);
++            let net_base = format!("/sys/class/net/{}", pname);
+             if !sysfs::path_exists(&net_base) {
+                 copy_str_to_buf(&mut pt.operstate, "absent");
+                 pv.valid = false;
+-- 
+2.50.1 (Apple Git-155)
+
