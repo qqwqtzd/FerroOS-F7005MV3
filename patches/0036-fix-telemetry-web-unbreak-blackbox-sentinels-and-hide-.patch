@@ -1,0 +1,420 @@
+From cbbe8053304d6b63ae3479fc71767cecc79f7caa Mon Sep 17 00:00:00 2001
+From: qqwqtzd <4132061+qqwqtzd@users.noreply.github.com>
+Date: Fri, 1 Jan 2027 18:29:20 +0800
+Subject: [PATCH] fix(telemetry,web): unbreak blackbox sentinels and hide
+ access-auth on F7005MV3
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+- zwrt-flight/ferro-apid: raise the observation-gap and WAN-ring reset
+  threshold from 5000 ms to 6500 ms so the 5 s idle blackbox cadence
+  (measured 5002-5090 ms) is no longer treated as a sampling gap;
+  unattended frames keep CPU, TCP OFO, PPU RED and WAN throughput deltas.
+- zwrt-flight: parse every IPsec algorithm row and treat a header-only
+  stats table as a valid zero sample, so hardware-crypto fallback is
+  observed instead of permanently uncollected.
+- kernel: add 990-net-zx279133-offload-summary-sync-error.patch to export
+  the monotonic ZCAM sync error count as error=<n> in offload_summary.
+- web: hide 内网服务 → 接入认证 on F7005MV3, mark the WAN-loss sentinel
+  as N/A on this board (no zwrt-netd/loss probe), and add UI test coverage.
+- ferro-apid: return 404 for the portal / PPPoE-server admin API on
+  F7005MV3 (feature removed on this board).
+
+Signed-off-by: qqwqtzd <4132061+qqwqtzd@users.noreply.github.com>
+---
+ package/zte/ferro-web/src/lib/router.js       |   6 +
+ package/zte/ferro-web/src/views/lab/index.js  |   9 +-
+ .../crates/ferro-apid/src/live_hw/network.rs  |  24 +++-
+ .../zte-rs/crates/ferro-apid/src/server.rs    |  16 +++
+ .../crates/zwrt-flight/src/telemetry.rs       | 119 +++++++++++++++---
+ ...-zx279133-offload-summary-sync-error.patch |  89 +++++++++++++
+ tests/ferroos/test_ferro_web.mjs              |  11 ++
+ 7 files changed, 255 insertions(+), 19 deletions(-)
+ create mode 100644 target/linux/zte/patches-7.3/990-net-zx279133-offload-summary-sync-error.patch
+
+diff --git a/package/zte/ferro-web/src/lib/router.js b/package/zte/ferro-web/src/lib/router.js
+index fa2777b..9cd57ca 100644
+--- a/package/zte/ferro-web/src/lib/router.js
++++ b/package/zte/ferro-web/src/lib/router.js
+@@ -296,6 +296,12 @@ export function isSubVisibleForCaps(route, caps) {
+   if (route === 'wan/pon' && caps.has_pon === false) return false;
+   if (route === 'wireless/fttr' && caps.has_fttr === false) return false;
+   if (route.startsWith('wireless/') && route !== 'wireless/fttr' && caps.has_wifi === false) return false;
++  // F7005MV3 is a single-WAN wired-only ONU: guest Portal / LAN PPPoE server
++  // are not part of this product and the page is hidden.
++  if (
++    (route === 'services/access' || route === 'services/access-pppoe') &&
++    (caps.board_id === 'f7005mv3' || String(caps.compatible || '').includes('f7005mv3'))
++  ) return false;
+   return true;
+ }
+ 
+diff --git a/package/zte/ferro-web/src/views/lab/index.js b/package/zte/ferro-web/src/views/lab/index.js
+index 8e176b9..ed734aa 100644
+--- a/package/zte/ferro-web/src/views/lab/index.js
++++ b/package/zte/ferro-web/src/views/lab/index.js
+@@ -1469,6 +1469,10 @@ function buildBlackbox(ctx, bb, act) {
+   root.appendChild(D('dual-panel-grid grid-2', healthSummaryCard, snapshotsCard));
+ 
+   // Section 3: Level-1 Flat Real-Time Anomaly Sentinels (wired-only hides Wi-Fi/MLO entries)
++  const f7005Board =
++    String(bbCaps.board_id || '') === 'f7005mv3' || String(bbCaps.compatible || '').includes('f7005mv3');
++  // F7005MV3 has no zwrt-netd/loss-probe source, so the WAN loss sentinel is N/A.
++  const sentinelUnsupported = (idx) => f7005Board && idx === 5;
+   const visibleSentinels = SENTINELS.map((item, idx) => ({ item, idx }))
+     .filter(({ idx }) => hasWifi || (idx !== 2 && idx !== 6));
+   root.appendChild(
+@@ -1485,11 +1489,12 @@ function buildBlackbox(ctx, bb, act) {
+           .map(({ item: [fullLbl, , sevTone], idx }) => {
+           const hit = sentinelHits[idx];
+           const triggered = hit.count > 0;
+-          const observed = frames.some((f) => num(f?.[SENTINEL_KEYS[idx]]) !== null);
++          const unsupported = sentinelUnsupported(idx);
++          const observed = !unsupported && frames.some((f) => num(f?.[SENTINEL_KEYS[idx]]) !== null);
+           const cellTone = triggered ? sevTone : observed ? 'ok' : 'muted';
+           const content = [
+             h('div', { class: 'row', style: { gap: '6px', minWidth: '0', flex: '1' } }, dot(cellTone), S('t-caption', fullLbl)),
+-            S(`t-micro mono ${triggered ? (sevTone === 'danger' ? 't-danger' : 't-warn') : 't-muted'}`, triggered ? `${hit.count}帧` : observed ? '未触发' : '未采集'),
++            S(`t-micro mono ${triggered ? (sevTone === 'danger' ? 't-danger' : 't-warn') : 't-muted'}`, triggered ? `${hit.count}帧` : unsupported ? '不适用' : observed ? '未触发' : '未采集'),
+           ];
+           return triggered
+             ? h(
+diff --git a/package/zte/zte-rs/crates/ferro-apid/src/live_hw/network.rs b/package/zte/zte-rs/crates/ferro-apid/src/live_hw/network.rs
+index e7197ba..f399a9f 100644
+--- a/package/zte/zte-rs/crates/ferro-apid/src/live_hw/network.rs
++++ b/package/zte/zte-rs/crates/ferro-apid/src/live_hw/network.rs
+@@ -1283,7 +1283,7 @@ pub(super) fn invalidate_wan_selection_cache() {
+ fn record_wan_ring_sample(g: &mut WanHistoryRing, dev: &str, rx: u64, tx: u64, now_ms: u64, ts: u64) {
+     if g.last_dev == dev && g.last_ms > 0 && now_ms > g.last_ms {
+         let dt_ms = now_ms - g.last_ms;
+-        if rx < g.last_rx || tx < g.last_tx || dt_ms > 5000 {
++        if rx < g.last_rx || tx < g.last_tx || dt_ms > 6500 {
+             // Lost a sample or the interface restarted: never replay the old rate.
+             g.samples.clear();
+         } else if dt_ms >= 250 {
+@@ -1940,6 +1940,28 @@ mod tests {
+     use super::*;
+     use std::net::{Ipv4Addr, Ipv6Addr};
+ 
++    #[test]
++    fn wan_ring_tolerates_five_second_unattended_jitter() {
++        let mut g = WanHistoryRing {
++            last_dev: String::new(),
++            selected_ms: 0,
++            last_ms: 0,
++            last_rx: 0,
++            last_tx: 0,
++            samples: VecDeque::new(),
++        };
++        record_wan_ring_sample(&mut g, "pppoe-wan", 1_000, 2_000, 1_000, 10);
++        // 5090 ms later: the idle blackbox cadence must still produce a sample.
++        record_wan_ring_sample(&mut g, "pppoe-wan", 2_000, 4_000, 6_090, 17);
++        assert_eq!(g.samples.len(), 1);
++        let &(ts, rx_bps, tx_bps) = g.samples.back().unwrap();
++        assert_eq!(ts, 17);
++        assert!(rx_bps > 0 && tx_bps > 0);
++        // A real gap (>6.5 s) still resets the ring.
++        record_wan_ring_sample(&mut g, "pppoe-wan", 3_000, 6_000, 13_090, 24);
++        assert!(g.samples.is_empty());
++    }
++
+     #[test]
+     fn rtnetlink_neighbors_and_iface_addrs_join_zero_fork() {
+         let links = vec![
+diff --git a/package/zte/zte-rs/crates/ferro-apid/src/server.rs b/package/zte/zte-rs/crates/ferro-apid/src/server.rs
+index 505b542..6e30037 100644
+--- a/package/zte/zte-rs/crates/ferro-apid/src/server.rs
++++ b/package/zte/zte-rs/crates/ferro-apid/src/server.rs
+@@ -2676,6 +2676,22 @@ fn dispatch_rest(
+ 
+     let board = BoardCapabilities::detect(sysroot);
+ 
++    // F7005MV3 is a single-WAN wired-only ONU: guest Portal and the LAN PPPoE
++    // server are not part of this product; remove their admin API on this board.
++    if (board.board_id == "f7005mv3" || board.compatible.contains("f7005mv3"))
++        && matches!(
++            req.path.as_str(),
++            "/api/security/portal" | "/api/security/pppoe-server"
++        )
++    {
++        return HttpResponse::error_json(
++            404,
++            "FEATURE_REMOVED",
++            "F7005MV3 不提供接入认证（访客 Portal / PPPoE 拨号服务器）功能",
++            req_id,
++        );
++    }
++
+     // 6. Dynamic parameterized routes
+     if let Some(rest) = req.path.strip_prefix("/api/clients/") {
+         if req.method == "POST" {
+diff --git a/package/zte/zte-rs/crates/zwrt-flight/src/telemetry.rs b/package/zte/zte-rs/crates/zwrt-flight/src/telemetry.rs
+index 4da0770..e19b0a7 100644
+--- a/package/zte/zte-rs/crates/zwrt-flight/src/telemetry.rs
++++ b/package/zte/zte-rs/crates/zwrt-flight/src/telemetry.rs
+@@ -24,7 +24,7 @@ const Q_COUNTERS: [(&str, &str, &str); 5] = [
+     ("ps_drain:", "expired", "ps_expired_delta"),
+     ("ps_drain:", "forced", "ps_forced_delta"),
+ ];
+-const MAX_SAMPLE_GAP_MS: u64 = 5000;
++const MAX_SAMPLE_GAP_MS: u64 = 6500;
+ const RESET_SOURCE: u32 = 1 << 7;
+ const RESET_STATION: u32 = 1 << 8;
+ const RESET_NETDEV: u32 = 1 << 9;
+@@ -238,20 +238,50 @@ fn red(text: &str) -> Option<[u64; 2]> {
+ }
+ 
+ fn sec(text: &str) -> Option<[u64; 3]> {
+-    // rfc4106(gcm(aes)) enqueued completed bytes errors fallbacks ...
+-    let mut row = text
+-        .lines()
+-        .map(str::split_ascii_whitespace)
+-        .find(|r| r.clone().next() == Some("rfc4106(gcm(aes))"))?
+-        .skip(1);
+-    let _queued = row.next()?.parse::<u64>().ok()?;
+-    let complete = row.next()?.parse().ok()?;
+-    let _bytes = row.next()?.parse::<u64>().ok()?;
+-    Some([
+-        complete,
+-        row.next()?.parse().ok()?,
+-        row.next()?.parse().ok()?,
+-    ])
++    // The driver prints "Algorithm Enqueued Completed Bytes Errors Fallbacks"
++    // followed by one row per algorithm that has seen activity.  Sum every
++    // algorithm row (rfc4106/gcm(aes), cbc(aes), ...).  A header-only table
++    // means the IPsec block exists but has not processed a packet yet, which
++    // is a valid zero sample rather than missing telemetry.
++    let mut header_only = false;
++    let mut sums = [0u64; 3];
++    let mut rows = 0u32;
++    for line in text.lines().map(str::trim) {
++        if line.is_empty() {
++            continue;
++        }
++        let cols: Vec<&str> = line.split_ascii_whitespace().collect();
++        if cols.first() == Some(&"Algorithm") && cols.get(1) == Some(&"Enqueued") {
++            header_only = true;
++            continue;
++        }
++        if cols.len() < 6 {
++            continue;
++        }
++        let mut vals = [0u64; 5];
++        let mut parsed = true;
++        for (i, slot) in vals.iter_mut().enumerate() {
++            match cols[i + 1].parse::<u64>() {
++                Ok(v) => *slot = v,
++                Err(_) => {
++                    parsed = false;
++                    break;
++                }
++            }
++        }
++        if !parsed {
++            continue;
++        }
++        sums[0] = sums[0].saturating_add(vals[1]); // completed
++        sums[1] = sums[1].saturating_add(vals[3]); // errors
++        sums[2] = sums[2].saturating_add(vals[4]); // fallbacks
++        rows += 1;
++    }
++    if rows > 0 || header_only {
++        Some(sums)
++    } else {
++        None
++    }
+ }
+ 
+ const STA_COUNTERS: [&str; 8] = [
+@@ -874,7 +904,7 @@ impl LiveSampler {
+ mod tests {
+     use super::*;
+     use crate::blackbox::{
+-        BlackboxEngine, VALID_MLD_PS, VALID_PPU_RED, VALID_SEC_HW, VALID_WOE_PUNT,
++        BlackboxEngine, VALID_CPU, VALID_MLD_PS, VALID_PPU_RED, VALID_SEC_HW, VALID_WOE_PUNT,
+     };
+     use crate::ring::parse_json;
+     struct Fixture(PathBuf);
+@@ -1074,4 +1104,61 @@ mod tests {
+         assert!(!f.has_field(VALID_SEC_HW));
+         assert!(bb.export_json(0, 1).contains("\"observation_gap\":true"));
+     }
++
++    #[test]
++    fn sec_stats_handles_header_only_and_sums_all_algorithms() {
++        let header = "Algorithm Enqueued Completed Bytes Errors Fallbacks\n";
++        assert_eq!(sec(header), Some([0, 0, 0]));
++        let table = format!(
++            "{header}rfc4106(gcm(aes)) 10 8 640 1 2\ngcm(aes) 4 3 100 0 1\n"
++        );
++        assert_eq!(sec(&table), Some([11, 1, 3]));
++        // Malformed fragments without the driver table header stay uncollected.
++        assert_eq!(sec("rfc4106(gcm(aes)) 1 2"), None);
++    }
++
++    #[test]
++    fn five_second_unattended_jitter_is_not_an_observation_gap() {
++        let root = Fixture::new("gap6500");
++        let put = |p: &str, s: &str| fs::write(root.0.join(p), s).unwrap();
++        put(
++            "proc/stat",
++            "cpu 40 0 0 150 0 0 10 0 0 0\ncpu0 40 0 0 150 0 0 10 0\ncpu1 0 0 0 100 0 0 0 0\nintr 0\n",
++        );
++        let mut live = LiveSampler::new(&root.0);
++        let mut bb = BlackboxEngine::new();
++        let mut raw = RawBlackboxInput {
++            uptime_ms: 1000,
++            ..Default::default()
++        };
++        let detail = live.sample(&mut raw, false, None);
++        bb.record_with_detail(raw, 0, detail);
++        // 5090 ms matches the measured 5 s unattended cadence + scheduling jitter.
++        put(
++            "proc/stat",
++            "cpu 80 0 0 300 0 0 20 0 0 0\ncpu0 80 0 0 300 0 0 20 0\ncpu1 0 0 0 200 0 0 0 0\nintr 0\n",
++        );
++        let mut raw = RawBlackboxInput {
++            uptime_ms: 6090,
++            ..Default::default()
++        };
++        let detail = live.sample(&mut raw, false, None);
++        assert!(!raw.observation_gap);
++        assert!(raw.cpu_total_x10.is_some());
++        let f = bb.record_with_detail(raw, 0, detail);
++        assert!(f.has_field(VALID_CPU));
++        // A real >6.5 s gap still resets the CPU baseline.
++        put(
++            "proc/stat",
++            "cpu 120 0 0 450 0 0 30 0 0 0\ncpu0 120 0 0 450 0 0 30 0\ncpu1 0 0 0 300 0 0 0 0\nintr 0\n",
++        );
++        let mut raw = RawBlackboxInput {
++            uptime_ms: 6090 + 7000,
++            ..Default::default()
++        };
++        let detail = live.sample(&mut raw, false, None);
++        assert!(raw.observation_gap);
++        let f = bb.record_with_detail(raw, 0, detail);
++        assert!(!f.has_field(VALID_CPU));
++    }
+ }
+diff --git a/target/linux/zte/patches-7.3/990-net-zx279133-offload-summary-sync-error.patch b/target/linux/zte/patches-7.3/990-net-zx279133-offload-summary-sync-error.patch
+new file mode 100644
+index 0000000..9ec79d5
+--- /dev/null
++++ b/target/linux/zte/patches-7.3/990-net-zx279133-offload-summary-sync-error.patch
+@@ -0,0 +1,89 @@
++From: qqwqtzd <4132061+qqwqtzd@users.noreply.github.com>
++Subject: [PATCH] net: zx279133: export ZCAM sync error counter in offload_summary
++
++The blackbox hardware flow-table sync sentinel reads error= from
++offload_summary, but the ZX279133 sysfs node only exported zcam used and
++capacity, leaving the sentinel permanently uncollected.  Count non-retry
++ZCAM sync failures and expose the monotonic total as error=<n>.
++
++Signed-off-by: qqwqtzd <4132061+qqwqtzd@users.noreply.github.com>
++---
++--- a/drivers/net/ethernet/zte/zx279133-host.c
+++++ b/drivers/net/ethernet/zte/zx279133-host.c
++@@ -103,6 +103,7 @@
++ 	atomic_t dl_limited_count;
++ 	int sync_error;
++ 	int zcam_hw_error;
+++	atomic_t sync_error_count;
++ 	bool stopping;
++ 	bool updating;
++ 	bool registered;
++@@ -259,11 +260,12 @@
++ }
++ 
++ void zx279133_hosts_zcam_summary(struct zx279133_host_manager *manager,
++-				 u32 *used, u32 *capacity)
+++				 u32 *used, u32 *capacity, u32 *sync_errors)
++ {
++ 	/* A concurrent release may already have made its slot reusable. */
++ 	*capacity = zx279133_hosts_zcam_slots(manager);
++ 	*used = min_t(u32, atomic_read(&manager->zcam_occupied), *capacity);
+++	*sync_errors = atomic_read(&manager->sync_error_count);
++ }
++ 
++ static u32 zx279133_host_age_id(const struct zx279133_host_manager *manager,
++@@ -1119,6 +1121,8 @@
++ 	WRITE_ONCE(manager->sync_error, ret);
++ 	WRITE_ONCE(manager->zcam_hw_error,
++ 		   (ret && ret != -EBUSY && ret != -EAGAIN) ? ret : 0);
+++	if (ret && ret != -EBUSY && ret != -EAGAIN)
+++		atomic_inc(&manager->sync_error_count);
++ }
++ 
++ unsigned int zx279133_hosts_zcam_used(struct zx279133_host_manager *manager)
++@@ -1686,6 +1690,7 @@
++ 	atomic_set(&manager->sync_pending, 0);
++ 	atomic_set(&manager->l2_sync_pending, 0);
++ 	atomic_set(&manager->dl_limited_count, 0);
+++	atomic_set(&manager->sync_error_count, 0);
++ 	manager->netdev_nb.notifier_call = zx279133_hosts_netdev_event;
++ 	manager->fdb_nb.notifier_call = zx279133_hosts_fdb_event;
++ 	manager->bridge_nb.notifier_call = zx279133_hosts_bridge_event;
++--- a/drivers/net/ethernet/zte/zx279133-host.h
+++++ b/drivers/net/ethernet/zte/zx279133-host.h
++@@ -38,7 +38,7 @@
++ unsigned int zx279133_hosts_zcam_slots(struct zx279133_host_manager *manager);
++ bool zx279133_nppt_is_zx279132(struct zte_nppt *np);
++ void zx279133_hosts_zcam_summary(struct zx279133_host_manager *manager,
++-				 u32 *used, u32 *capacity);
+++				 u32 *used, u32 *capacity, u32 *sync_errors);
++ void zx279133_hosts_show(struct zx279133_host_manager *manager, struct seq_file *s);
++ int zx279133_nppt_topology_reset(struct zte_nppt *np);
++ struct zx279133_wifi_sta_snap;
++--- a/drivers/net/ethernet/zte/zx279133-offload-api.c
+++++ b/drivers/net/ethernet/zte/zx279133-offload-api.c
++@@ -5041,7 +5041,7 @@
++ 	struct zx279133_eth *eth = zx279133_wan_ports_eth(dev);
++ 	struct zte_nppt_info info;
++ 	struct zte_nppt *np;
++-	u32 used, capacity;
+++	u32 used, capacity, sync_errors;
++ 
++ 	if (!eth || !eth->flow_offload)
++ 		return -ENODEV;
++@@ -5049,12 +5049,12 @@
++ 	mutex_lock(&np->access);
++ 	mutex_lock(&eth->datapath_lock);
++ 	zte_nppt_get_info(np, &info);
++-	zx279133_hosts_zcam_summary(np->hosts, &used, &capacity);
+++	zx279133_hosts_zcam_summary(np->hosts, &used, &capacity, &sync_errors);
++ 	mutex_unlock(&eth->datapath_lock);
++ 	mutex_unlock(&np->access);
++ 	return sysfs_emit(buf,
++-			  "version=1 ready=%u generation=%llu zcam_used=%u zcam_capacity=%u\n",
++-			  info.ready, info.generation, used, capacity);
+++			  "version=1 ready=%u generation=%llu zcam_used=%u zcam_capacity=%u error=%u\n",
+++			  info.ready, info.generation, used, capacity, sync_errors);
++ }
++ static DEVICE_ATTR_RO(offload_summary);
++ 
+diff --git a/tests/ferroos/test_ferro_web.mjs b/tests/ferroos/test_ferro_web.mjs
+index ffdf234..26f7923 100644
+--- a/tests/ferroos/test_ferro_web.mjs
++++ b/tests/ferroos/test_ferro_web.mjs
+@@ -5245,6 +5245,17 @@ test('FerroOS Multi-Board UI Gating: hides unavailable PON/FTTR/Wi-Fi tabs, rend
+     assert.ok(!filterDomainsForCaps(x86Caps).some((d) => d.key === 'wireless'));
+     assert.equal(filterSubmenusForCaps('wireless', x86Caps).length, 0);
+ 
++    // 3b. F7005MV3 (wired-only, single-WAN 233M UBI): hides the access-auth page
++    const f7005Caps = {
++      board_id: 'f7005mv3', compatible: 'zte,f7005mv3', has_pon: true, has_fttr: false, has_wifi: false,
++      npu_backend: 'zx279133', crypto_backend: 'bttl_sec',
++    };
++    assert.equal(isSubVisibleForCaps('services/access', f7005Caps), false);
++    assert.equal(isSubVisibleForCaps('services/access-pppoe', f7005Caps), false);
++    assert.ok(!filterSubmenusForCaps('services', f7005Caps).some((it) => it.route === 'services/access'));
++    assert.ok(!getSearchableRoutes(f7005Caps).some((r) => r.route === 'services/access'));
++    assert.equal(isSubVisibleForCaps('services/access', g100Caps), true);
++
+     // 4. Overview dynamic ports & topology gating on BPI-R4 (no fake PON/FTTR/LAN5)
+     const store = createStore();
+     store.setState({ capabilities: bpiCaps, auth: { authenticated: true } });
+-- 
+2.56.1
+
