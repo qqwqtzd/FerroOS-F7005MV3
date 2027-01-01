@@ -43,8 +43,8 @@
 | Web / SSH / 首次设密码（shadow 工具） | ✅ 已验证 |
 | PON 校准（GN28L97B） | ✅ `calib_status=applied`；O5 注册 / OMCI / PPPoE 待光纤接入后复验 |
 | 纯有线 UI（隐藏 Wi‑Fi / FTTR） | ✅ 0013 / 0014 / 0022 已并入，界面仍在打磨 |
-| 固件更新（Web 上传 / 在线 OTA / sysupgrade） | 🔧 0016 / 0017 修复中，待实机复验 |
-| lan1 2.5G / USB 3.0+2.0 / LED | 🔧 待逐项复验（0020 / 0021 等） |
+| 固件更新（Web 上传 / 在线 OTA / sysupgrade） | ✅ 0016 / 0017 已并入新 build，Web 上传/OTA 待逐项复验 |
+| lan1 2.5G / USB 3.0+2.0 / LED | ✅ 面板灯光开关已验证（0021/0023），USB LED 触发器已加载（0020）；2.5G/USB 存储待接线复验 |
 
 最新改动见 `git log --oneline -20`；问题反馈请开 [GitHub Issue](https://github.com/qqwqtzd/FerroOS-F7005MV3/issues)。
 
@@ -81,7 +81,7 @@
 | `0001–0003` | 板级接线：`configs/ferroos-f7005mv3.defconfig`、`Device/zte_f7005mv3`、build‑matrix `zte-f7005mv3` target |
 | `0004–0008` | 运行时识别：`zte-hal`、`zte-ota`、`ferro-apid`、`ferro-migrate`、OTA manifest BoardSpec |
 | `0009–0013` | 文档、shadow 密码工具、PON 校准接受 GN28L97、DTS（`mdio0` pinctrl + LOS LED）、纯有线 UI |
-| `0014–0022` | 实机反馈修复：向导 / 网络 / 固件更新（OTA、sysupgrade、UBI）/ LED / 界面文案 |
+| `0014–0023` | 实机反馈修复：向导 / 网络 / 固件更新（OTA、sysupgrade、UBI）/ LED（含无 Wi‑Fi 板卡开关灯、USB 触发器恢复）/ 界面文案 |
 
 > 每条补丁的根因与验证写在 `patches/*.patch` 的提交正文里，`git log --oneline` 可看全貌。
 > 补丁基于上游 tag `v6.3.1` 用 `git format-patch` 生成，`scripts/validate-patches.sh` 负责重放验证。

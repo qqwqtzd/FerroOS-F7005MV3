@@ -1,0 +1,136 @@
+From 9085eb47f1906e8987fee90a72d2b978dbf580e1 Mon Sep 17 00:00:00 2001
+From: qqwqtzd <4132061+qqwqtzd@users.noreply.github.com>
+Date: Fri, 1 Jan 2027 08:12:39 +0800
+Subject: [PATCH] fix(zte-core): restore non-UCI LED triggers and tolerate
+ missing WLAN LED
+
+---
+ .../zte/zte-core/files/etc/init.d/ferro-led   | 46 ++++++++++++++++---
+ tests/ferroos/test_panel_led.py               | 32 +++++++++++++
+ 2 files changed, 72 insertions(+), 6 deletions(-)
+
+diff --git a/package/zte/zte-core/files/etc/init.d/ferro-led b/package/zte/zte-core/files/etc/init.d/ferro-led
+index eb78dc3c..724f1ebb 100755
+--- a/package/zte/zte-core/files/etc/init.d/ferro-led
++++ b/package/zte/zte-core/files/etc/init.d/ferro-led
+@@ -9,6 +9,17 @@ read_attr() {
+ 	IFS= read -r value < "$1" || [ -n "$value" ]
+ }
+ 
++selected_trigger() {
++	value="$1"
++	case "$value" in
++		*'['*']'*)
++			value="${value#*\[}"
++			value="${value%%\]*}"
++			;;
++		*) value=none ;;
++	esac
++}
++
+ apply_panel() {
+ 	local root=/sys/class/leds led value off
+ 	read_attr /tmp/sysinfo/board_name
+@@ -20,7 +31,11 @@ apply_panel() {
+ 	off="$(uci -q get 'system.@system[-1].leds_off')"
+ 	if [ "$off" = 1 ]; then
+ 		: > /var/run/ferro-led.off || return 1
++		: > /var/run/ferro-led.triggers || return 1
+ 		for led in "$root"/*; do
++			read_attr "$led/trigger" || return 1
++			selected_trigger "$value"
++			printf '%s %s\n' "${led##*/}" "$value" >> /var/run/ferro-led.triggers || return 1
+ 			echo none > "$led/trigger" && echo 0 > "$led/brightness" || return 1
+ 		done
+ 		for led in "$root"/*; do
+@@ -34,6 +49,23 @@ apply_panel() {
+ 	# S96 already restored UCI at boot. On a live toggle, rebind netdev,
+ 	# timers and custom triggers without rewriting any individual LED section.
+ 	[ "$1" = boot ] || /etc/init.d/led restart || return 1
++	# Restore DT default-trigger LEDs that are not listed in /etc/config/system
++	# (e.g. F7005MV3 green:usb1/green:usb2 with usbport trigger).
++	if [ -r /var/run/ferro-led.triggers ]; then
++		while read -r name trig; do
++			[ -n "$name" ] && [ -n "$trig" ] && [ "$trig" != none ] || continue
++			case "$name" in
++				green:power|green:wlan|green:pon|red:los) continue ;;
++			esac
++			led="$root/$name"
++			[ -e "$led/trigger" ] || continue
++			read_attr "$led/trigger" || continue
++			selected_trigger "$value"
++			[ "$value" = none ] || continue
++			echo "$trig" > "$led/trigger" || return 1
++		done < /var/run/ferro-led.triggers
++		rm -f /var/run/ferro-led.triggers
++	fi
+ 	# Older configurations pin power/WLAN to "none, 0" even after restart.
+ 	led="$root/green:power"
+ 	read_attr "$led/trigger" || return 1
+@@ -44,12 +76,14 @@ apply_panel() {
+ 			read_attr "$led/brightness" && [ "$value" -gt 0 ] || return 1 ;;
+ 	esac
+ 	led="$root/green:wlan"
+-	read_attr "$led/trigger" || return 1
+-	case "$value" in
+-		*'[none]'*) case " $value " in
+-			*' phy0radio '*) echo phy0radio > "$led/trigger" || return 1 ;;
+-		esac ;;
+-	esac
++	if [ -e "$led/trigger" ]; then
++		read_attr "$led/trigger" || return 1
++		case "$value" in
++			*'[none]'*) case " $value " in
++				*' phy0radio '*) echo phy0radio > "$led/trigger" || return 1 ;;
++			esac ;;
++		esac
++	fi
+ 	# Ask the existing PON owner to repaint from live link state, even if
+ 	# the whole off/on cycle took less than one PON status poll.
+ 	: > /var/run/ferro-led.refresh || return 1
+diff --git a/tests/ferroos/test_panel_led.py b/tests/ferroos/test_panel_led.py
+index da8b6c05..0574c486 100644
+--- a/tests/ferroos/test_panel_led.py
++++ b/tests/ferroos/test_panel_led.py
+@@ -58,6 +58,38 @@ native_led() { test "$1" = restart && printf '[netdev]' > leds/green:lan1/trigge
+             (leds / "green:power/max_brightness").write_text("0\n")
+             self.assertEqual(run("boot", 0), 1)
+ 
++    def test_wired_only_board_without_wlan_led_restores(self):
++        with tempfile.TemporaryDirectory() as tmp:
++            root = Path(tmp)
++            leds = root / "leds"
++            for name in ("green:power", "green:lan1", "green:pon", "red:los", "green:usb1", "green:usb2"):
++                led = leds / name
++                led.mkdir(parents=True)
++                (led / "trigger").write_text("none [timer]")
++                (led / "brightness").write_text("1")
++                (led / "max_brightness").write_text("1")
++            script = (HOOK.read_text().replace("/sys/class/leds", "./leds")
++                      .replace("/tmp/sysinfo/board_name", "board")
++                      .replace("/var/run/", "./").replace("/etc/init.d/led", "native_led"))
++            script += """
++uci() { test "$3" = 'system.@system[-1].leds_off' && command cat off; }
++cat() { echo cat >> helpers; command cat "$@"; }
++grep() { echo grep >> helpers; command grep "$@"; }
++echo() { case "$1" in none) printf '[none]';; *) printf '%s' "$1";; esac; }
++native_led() { test "$1" = restart && printf '[netdev]' > leds/green:lan1/trigger; }
++"$1"
++"""
++            (root / "board").write_text("zte,f7005mv3")
++            (root / "off").write_text("1")
++            self.assertEqual(subprocess.run(["sh", "-c", script, "hook", "boot"], cwd=root).returncode, 0)
++            self.assertTrue((root / "ferro-led.off").exists())
++            (root / "off").write_text("0")
++            self.assertEqual(subprocess.run(["sh", "-c", script, "hook", "start"], cwd=root).returncode, 0)
++            self.assertFalse((root / "ferro-led.off").exists())
++            self.assertEqual((leds / "green:power/brightness").read_text().strip(), "1")
++            self.assertEqual((leds / "green:lan1/trigger").read_text(), "[netdev]")
++            self.assertFalse((root / "helpers").exists())
++
+ 
+ if __name__ == "__main__":
+     unittest.main()
+-- 
+2.50.1 (Apple Git-155)
+
