@@ -84,6 +84,7 @@
 | `0014–0034` | 实机反馈修复：向导 / 网络 / 固件更新（OTA、sysupgrade、UBI 安全加固）/ LED / 界面文案 / 审计与 PON / DTS OPP 与热保护 / VFAT·exFAT |
 | `0035` | 无风扇 F7005MV3 默认 `schedutil 500–1000 MHz`（`ferro-migrate` R12 一次性迁移 + 设置向导对齐）；不改 PVT 温度换算，见 [docs/THERMAL_ZH.md](docs/THERMAL_ZH.md) |
 | `0036` | 黑匣子哨兵修复（5s 采样 gap 阈值、IPsec 统计表头/多算法解析、ZCAM sync error 导出）；F7005MV3 隐藏「接入认证」并对其 API 返回 404，WAN 丢包哨兵标「不适用」 |
+| `0037` | F7005MV3 去掉不用的 PPTP / SIP / H.323 NAT ALG helper（`DEVICE_PACKAGES` 的 `-pkg` 排除），启动不再刷 `pptp conntrack helper is scheduled for removal`；保留 FTP helper |
 
 > 每条补丁的根因与验证写在 `patches/*.patch` 的提交正文里，`git log --oneline` 可看全貌。
 > 补丁基于上游 tag `v6.3.1` 用 `git format-patch` 生成，`scripts/validate-patches.sh` 负责重放验证。
@@ -134,7 +135,7 @@ cd upstream/package/zte/zte-rs && cargo test --offline --locked \
 ## 仓库结构
 
 ```text
-patches/            36 个 git-format-patch 补丁（基于上游 v6.3.1）
+patches/            37 个 git-format-patch 补丁（基于上游 v6.3.1）
 scripts/            validate-patches.sh（补丁重放验证）· ota_keygen.py（OTA 密钥生成）
 ota/                release-current.pub（OTA 公钥，指纹 14c87e468acc0f5f）
 .github/workflows/  sync-and-build.yml（跟随上游构建 + OTA 发布）

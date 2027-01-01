@@ -1,0 +1,37 @@
+From d02ad5c68d66df72d1b7de479444363148007122 Mon Sep 17 00:00:00 2001
+From: qqwqtzd <4132061+qqwqtzd@users.noreply.github.com>
+Date: Fri, 1 Jan 2027 19:30:50 +0800
+Subject: [PATCH] fix(image): drop unused PPTP/SIP/H.323 NAT ALG helpers from
+ F7005MV3
+
+target/linux/zte/zx279133/target.mk adds kmod-nf-nathelper-pptp,
+kmod-nf-nathelper-sip and kmod-nf-nathelper-h323 to every ZX279133
+image.  F7005MV3 does not use PPTP/SIP/H.323 ALGs, and nf_conntrack_pptp
+prints a boot-time deprecation warning ("scheduled for removal"), so
+exclude these three unused helper packages for this board via the
+OpenWrt DEVICE_PACKAGES '-pkg' removal syntax.  The FTP helper
+(kmod-nf-nathelper) stays because FerroOS LAN guard enables FTP ALG by
+default.
+
+Signed-off-by: qqwqtzd <4132061+qqwqtzd@users.noreply.github.com>
+---
+ target/linux/zte/image/pon-onus.mk | 3 ++-
+ 1 file changed, 2 insertions(+), 1 deletion(-)
+
+diff --git a/target/linux/zte/image/pon-onus.mk b/target/linux/zte/image/pon-onus.mk
+index a24fc39..12f5acd 100644
+--- a/target/linux/zte/image/pon-onus.mk
++++ b/target/linux/zte/image/pon-onus.mk
+@@ -174,7 +174,8 @@ define Device/zte_f7005mv3
+   KERNEL_SIZE := 16384k
+   DEVICE_PACKAGES := $(filter-out zte-fttrd zte-wifi7-runtime,$(ZTE_ONU_COMMON_PACKAGES)) \
+ 	kmod-i2c-gpio uboot-envtools $(FERRO_IPSEC_PACKAGES) \
+-	tc-tiny kmod-sched-core kmod-fs-vfat kmod-fs-exfat kmod-usb-ledtrig-usbport
++	tc-tiny kmod-sched-core kmod-fs-vfat kmod-fs-exfat kmod-usb-ledtrig-usbport \
++	-kmod-nf-nathelper-pptp -kmod-nf-nathelper-sip -kmod-nf-nathelper-h323
+   SUPPORTED_DEVICES += zte,f7005mv3 zte,zxhn-f7005mv3
+ endef
+ TARGET_DEVICES += zte_f7005mv3
+-- 
+2.56.1
+
