@@ -68,6 +68,15 @@
 - 注：`cargo test -p ferro-apid` 全量高并发时约有 5 个依赖 `/tmp`/时序的旧测试互相干扰，
   单独运行均通过，与本改动无关。
 
+构建产物验证（2027-01-01，run `53109781499`，`build_id=5f75a30`）：
+
+- Release `f7005mv3-v6.3.1` 的 `SHA256SUMS.txt` 全部校验通过；镜像内 `/etc/zwrt_build`
+  = `5f75a3070751e62da16bbe5b8ba6f612c2e29092`，补丁包 35 个。
+- 从 FIT 提取的 `fdt-1`（`board.dtb`）：`soc-thermal` trips = 75000 / 82000 / 88000 / 100000，
+  `cooling-maps` = (1,1) / (3,3) / (4,5)，`opp-1300000000` 与 `opp-1400000000` 均 `status=disabled`。
+- `ota/latest.json`（`release_sequence=631`、`build_id=5f75a30`）用 `ota/release-current.pub`
+  验签通过；其中 `zte,f7005mv3` 条目的 sha256 与下载的 sysupgrade 镜像一致。
+
 ## 后续可选项
 
 - 如果实机新 build 在夏季仍稳定在 85–100°C 区间，可考虑：
