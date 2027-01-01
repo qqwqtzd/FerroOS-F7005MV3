@@ -1,0 +1,234 @@
+From 256422decb30a53987a9a3207301bb2b14c05537 Mon Sep 17 00:00:00 2001
+From: qqwqtzd <4132061+qqwqtzd@users.noreply.github.com>
+Date: Fri, 1 Jan 2027 20:16:59 +0800
+Subject: [PATCH] fix(setup): board-guard G100 lowlat daemon in wizard,
+ board-aware texts, widen R12 migration
+
+The v6.3.1 setup wizard enabled /etc/init.d/g100s-lowlat and pushed
+zte-lowlat AQL unconditionally, but the G100 supervisor targets
+ZX279201 companion / MT7993 Wi-Fi 7 hardware that the wired-only,
+fanless F7005MV3 does not have (ferro-migrate reconcile_r10 already
+guards has_zx279201_conduit()).  Mirror the guard in the wizard:
+
+- setup_wizard/optimize.rs: enable/start g100s-lowlat and apply
+  zte-lowlat set-aql only on Wi-Fi boards; projection and applied-step
+  text no longer claim g100s-lowlat on wired-only boards.
+- setup_wizard/audit.rs: packet-steering recommendation is now
+  board-aware (Wi-Fi boards keep the g100s-lowlat + performance @
+  1200 MHz wording; wired-only boards get schedutil 500-1000 MHz).
+- ferro-migrate reconcile_r10: on non-companion boards, stop+disable a
+  wizard-enabled g100s-lowlat (converges existing F7005MV3 installs).
+- ferro-migrate reconcile_r12: also migrate the pre-0035 wizard
+  default minfreq 688128 (not only 500000) to schedutil/500000/1000000.
+- zte-hal boards.rs: F7005MV3 throttle_temp_c 85->75 to match the DTS
+  thermal-zone trip0 (patch 0035).
+
+Tests: ferro-migrate unit tests added for R10 wired-only convergence
+and R12 legacy 688128 min.  Full ferro-migrate suite passes (42/42);
+workspace cargo check clean.
+
+diff --git a/package/zte/zte-rs/crates/ferro-apid/src/setup_wizard/audit.rs b/package/zte/zte-rs/crates/ferro-apid/src/setup_wizard/audit.rs
+index a450803..ad160ab 100644
+--- a/package/zte/zte-rs/crates/ferro-apid/src/setup_wizard/audit.rs
++++ b/package/zte/zte-rs/crates/ferro-apid/src/setup_wizard/audit.rs
+@@ -157,9 +157,15 @@ pub(super) fn evaluate_audit_for_board(
+             title: "双核硬件中断隔离与 CPU 调度",
+             status,
+             current: cur_desc,
+-            recommended: format!(
+-                "保持 packet_steering=0（CPU0 管有线/PON/WOE，{irq_dst}隔离），配合 g100s-lowlat 与 CPU 满速 (performance @ 1200 MHz)"
+-            ),
++            recommended: if board.has_wifi {
++                format!(
++                    "保持 packet_steering=0（CPU0 管有线/PON/WOE，{irq_dst}隔离），配合 g100s-lowlat 与 CPU 满速 (performance @ 1200 MHz)"
++                )
++            } else {
++                format!(
++                    "保持 packet_steering=0（CPU0 管有线/PON，{irq_dst}隔离）；纯有线无风扇机型配合 schedutil (500–1000 MHz) 降低空载发热"
++                )
++            },
+             impact: "在 ZX279133 硬件卸载架构下，关闭软件 RPS 走硬件双核 IRQ 隔离可避免跨核抖动与锁竞争，降低延迟并稳住满速".to_string(),
+             auto_fixable: true,
+             points: pts,
+diff --git a/package/zte/zte-rs/crates/ferro-apid/src/setup_wizard/optimize.rs b/package/zte/zte-rs/crates/ferro-apid/src/setup_wizard/optimize.rs
+index 1e58be7..64c4bae 100644
+--- a/package/zte/zte-rs/crates/ferro-apid/src/setup_wizard/optimize.rs
++++ b/package/zte/zte-rs/crates/ferro-apid/src/setup_wizard/optimize.rs
+@@ -931,8 +931,12 @@ pub fn handle_setup_optimize(
+                     need_network_reload = true;
+                 }
+ 
+-                // Ensure `g100s-lowlat` IRQ isolation daemon is enabled/started if installed
+-                if Path::new("/etc/init.d/g100s-lowlat").exists() {
++                // Ensure `g100s-lowlat` IRQ isolation daemon is enabled/started if installed.
++                // The supervisor is designed for G100-class boards with the ZX279201
++                // companion switch / MT7993 Wi-Fi 7 (mirrors ferro-migrate reconcile_r10's
++                // has_zx279201_conduit() guard): on wired-only boards such as the fanless
++                // F7005MV3 it must not be enabled at boot.
++                if board.has_wifi && Path::new("/etc/init.d/g100s-lowlat").exists() {
+                     let _ = crate::live_hw::run_cmd_capture_timeout(
+                         "/etc/init.d/g100s-lowlat",
+                         &["enable"],
+@@ -994,13 +998,16 @@ pub fn handle_setup_optimize(
+             projected.steering_flows = 0;
+             projected.cpu_governor = cpu_gov.to_string();
+             projected.cpu_max_khz = Some(cpu_max_khz);
+-            projected.lowlat_stopped = false;
++            // On wired-only boards the supervisor is kept disabled (see R10), so the
++            // post-apply projection must not claim it is running there.
++            projected.lowlat_stopped = !board.has_wifi;
++            let lowlat_note = if board.has_wifi { "、g100s-lowlat" } else { "" };
+             steps.push(OptimizeStep {
+                 id: "hw_offload",
+                 title: "NPU 硬件卸载与双核中断隔离",
+                 status: "applied",
+                 detail: format!(
+-                    "已开启软件+NPU 硬件 NAT 卸载与 SYN 防护，保持双核硬件 IRQ 隔离 (packet_steering=0)、g100s-lowlat 与 CPU 策略 ({cpu_gov} @ {} MHz)",
++                    "已开启软件+NPU 硬件 NAT 卸载与 SYN 防护，保持双核硬件 IRQ 隔离 (packet_steering=0){lowlat_note}与 CPU 策略 ({cpu_gov} @ {} MHz)",
+                     cpu_max_khz / 1000
+                 ),
+             });
+@@ -1106,8 +1113,9 @@ pub fn handle_setup_optimize(
+                     }
+                 }
+ 
+-                // Apply AQL via zte-lowlat
+-                if Path::new("/usr/sbin/zte-lowlat").exists() {
++                // Apply AQL via zte-lowlat. AQL targets Wi-Fi 7 queuing; wired-only
++                // boards (F7005MV3) have no Wi-Fi queue to tune, so skip it there.
++                if board.has_wifi && Path::new("/usr/sbin/zte-lowlat").exists() {
+                     run_reload_sync("/usr/sbin/zte-lowlat", &["set-aql", target_aql], 5000)?;
+                 }
+ 
+diff --git a/package/zte/zte-rs/crates/ferro-migrate/src/reconcile.rs b/package/zte/zte-rs/crates/ferro-migrate/src/reconcile.rs
+index ba6afcf..a30c202 100644
+--- a/package/zte/zte-rs/crates/ferro-migrate/src/reconcile.rs
++++ b/package/zte/zte-rs/crates/ferro-migrate/src/reconcile.rs
+@@ -1178,14 +1178,27 @@ pub fn reconcile_r9_leds(env: &Env) -> Result<bool, String> {
+         .map_err(|e| format!("R9 commit system failed: {e}"))
+ }
+ 
+-/// R10 — `lowlat_boot_kick`:
+-/// Start `g100s-lowlat` ONLY if live and explicitly enabled (respects user-disabled state!).
++/// R10 — `lowlat_boot_kick` / wired-only lowlat convergence:
++/// - On ZX279201 companion boards (G100-class): start `g100s-lowlat` ONLY if live and
++///   explicitly enabled (respects user-disabled state!).
++/// - Everywhere else (e.g. the wired-only fanless F7005MV3, which has neither the
++///   companion switch nor MT7993 Wi-Fi): the v6.3.1 wizard enabled the supervisor
++///   unconditionally; stop + disable it so the G100-facing IRQ/AQL tuner cannot
++///   misfire on a 2-core ONU.
+ pub fn reconcile_r10_lowlat_boot_kick(env: &Env) {
+-    if !env.has_zx279201_conduit() || !env.is_live {
++    if !env.is_executable("/etc/init.d/g100s-lowlat") {
+         return;
+     }
+-    if env.is_executable("/etc/init.d/g100s-lowlat") && env.service_is_enabled("g100s-lowlat") {
+-        let _ = run_quiet("/etc/init.d/g100s-lowlat", &["start"]);
++    let enabled = env.service_is_enabled("g100s-lowlat");
++    if env.has_zx279201_conduit() {
++        // Start ONLY if live and explicitly enabled (respects user-disabled state!).
++        if enabled && env.is_live {
++            let _ = run_quiet("/etc/init.d/g100s-lowlat", &["start"]);
++        }
++    } else if enabled {
++        // Wired-only boards: converge any wizard-enabled instance to disabled
++        // (stop only when running on the live root).
++        let _ = env.service_disable("g100s-lowlat", env.is_live);
+     }
+ }
+ 
+@@ -1349,7 +1362,10 @@ pub fn reconcile_r12_f7005_cpufreq_default(env: &Env) -> Result<bool, String> {
+     let gov = cf.get("@cpufreq[0]", "governor").unwrap_or("");
+     let min = cf.get("@cpufreq[0]", "minfreq").unwrap_or("");
+     let max = cf.get("@cpufreq[0]", "maxfreq").unwrap_or("");
+-    if gov == "performance" && min == "500000" && max == "1200000" {
++    // Migration min is the 0035-era default `500000`, but pre-0035 wizard builds
++    // wrote the ZX279133 safe floor `688128`; accept both so those configs migrate
++    // to the fanless F7005MV3 schedutil default instead of idling at 1200 MHz.
++    if gov == "performance" && (min == "500000" || min == "688128") && max == "1200000" {
+         cf.set("@cpufreq[0]", "governor", "schedutil");
+         cf.set("@cpufreq[0]", "minfreq", "500000");
+         cf.set("@cpufreq[0]", "maxfreq", "1000000");
+diff --git a/package/zte/zte-rs/crates/ferro-migrate/src/tests.rs b/package/zte/zte-rs/crates/ferro-migrate/src/tests.rs
+index 639886f..8fb5edf 100644
+--- a/package/zte/zte-rs/crates/ferro-migrate/src/tests.rs
++++ b/package/zte/zte-rs/crates/ferro-migrate/src/tests.rs
+@@ -1839,6 +1839,63 @@ mtd4: 0e900000 00020000 \"ubi\"
+     assert_eq!(cf3.get("@cpufreq[0]", "maxfreq"), Some("1200000"));
+     assert_eq!(cf3.get("@cpufreq[0]", "f7005_schedutil_default"), None);
+     let _ = fs::remove_dir_all(root3.path());
++
++    // 4. Pre-0035 wizard builds wrote the ZX279133 safe floor `688128` as minfreq;
++    //    those untouched defaults must migrate to schedutil/500000/1000000 too.
++    let root4 = TestRoot::new("r12-f7005-legacy-min");
++    root4.setup_board("zte,f7005mv3", MTD, 482_752, 0, "6.1.1");
++    root4.write(
++        "/etc/config/cpufreq",
++        "config cpufreq\n\toption governor 'performance'\n\toption minfreq '688128'\n\toption maxfreq '1200000'\n\toption zwrt_gov_migrated '1'\n",
++    );
++    let env4 = crate::env::Env::new(root4.path());
++    assert!(crate::reconcile::reconcile_r12_f7005_cpufreq_default(&env4).unwrap());
++    let cf4 = root4.uci("cpufreq");
++    assert_eq!(cf4.get("@cpufreq[0]", "governor"), Some("schedutil"));
++    assert_eq!(cf4.get("@cpufreq[0]", "minfreq"), Some("500000"));
++    assert_eq!(cf4.get("@cpufreq[0]", "maxfreq"), Some("1000000"));
++    assert_eq!(
++        cf4.get("@cpufreq[0]", "f7005_schedutil_default"),
++        Some("1")
++    );
++    let _ = fs::remove_dir_all(root4.path());
++}
++
++#[test]
++fn r10_wired_only_board_converges_g100s_lowlat_to_disabled() {
++    const MTD: &str = "\
++dev:    size   erasesize  name
++mtd0: 00300000 00020000 \"u-boot\"
++mtd1: 00200000 00020000 \"others\"
++mtd2: 00200000 00020000 \"parameter tags\"
++mtd3: 01000000 00020000 \"kernel\"
++mtd4: 0e900000 00020000 \"ubi\"
++";
++
++    // The v6.3.1 wizard enabled g100s-lowlat unconditionally even on wired-only
++    // boards; R10 must converge that to disabled on non-companion boards.
++    let root = TestRoot::new("r10-f7005-lowlat");
++    root.setup_board("zte,f7005mv3", MTD, 482_752, 0, "6.1.1");
++    root.add_init_service("g100s-lowlat", 95, true);
++    let env = crate::env::Env::new(root.path());
++    assert!(env.service_is_enabled("g100s-lowlat"));
++    crate::reconcile::reconcile_r10_lowlat_boot_kick(&env);
++    assert!(
++        !env.service_is_enabled("g100s-lowlat"),
++        "g100s-lowlat must be disabled on wired-only F7005MV3"
++    );
++    assert!(!root.is_rc_enabled("g100s-lowlat"));
++    let _ = fs::remove_dir_all(root.path());
++
++    // Companion boards keep an explicitly enabled instance untouched.
++    let root2 = TestRoot::new("r10-g100-lowlat");
++    root2.setup_board("zte,g100s-17n3", MTD, 524_288, 102_400, "6.1.1");
++    root2.add_init_service("g100s-lowlat", 95, true);
++    let env2 = crate::env::Env::new(root2.path());
++    crate::reconcile::reconcile_r10_lowlat_boot_kick(&env2);
++    assert!(env2.service_is_enabled("g100s-lowlat"));
++    assert!(root2.is_rc_enabled("g100s-lowlat"));
++    let _ = fs::remove_dir_all(root2.path());
+ }
+ 
+ #[test]
+diff --git a/package/zte/zte-rs/crates/zte-hal/src/boards.rs b/package/zte/zte-rs/crates/zte-hal/src/boards.rs
+index c7f6d53..838096b 100644
+--- a/package/zte/zte-rs/crates/zte-hal/src/boards.rs
++++ b/package/zte/zte-rs/crates/zte-hal/src/boards.rs
+@@ -1195,7 +1195,9 @@ pub const BOARD_F7005MV3: BoardProfile = BoardProfile {
+         min_cpu_mhz: 500,
+         max_cpu_mhz: 1200,
+         blocked_mhz: BLOCKED_1300_1400,
+-        throttle_temp_c: 85,
++        throttle_temp_c: 75,
++        // DTS thermal-zone trip0 = 75℃ (see patch 0035); keep the reported
++        // throttle point consistent with the first real throttling step.
+         critical_temp_c: 100,
+     },
+     ports: QUAD_PORT_2P5G_PORTS,
