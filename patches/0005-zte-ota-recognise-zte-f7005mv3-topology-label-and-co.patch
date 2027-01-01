@@ -1,22 +1,11 @@
-From 7b084d110c226b3cbead5a785b8fd2f4e026f9b3 Mon Sep 17 00:00:00 2001
-From: FerroOS F7005MV3 Port <bot@example.invalid>
-Date: Thu, 31 Dec 2026 09:43:53 +0800
-Subject: [PATCH 05/15] zte-ota: recognise zte,f7005mv3 topology, label and
- compat invariant
+From 8f7993a6c9762c649b8ac24812a8e7b5eb050146 Mon Sep 17 00:00:00 2001
+From: qqwqtzd <4132061+qqwqtzd@users.noreply.github.com>
+Date: Sat, 2 Jan 2027 03:44:39 +0800
+Subject: [PATCH 5/40] zte-ota: recognise zte,f7005mv3 topology, label and  compat invariant
 
-- normalize_board(): accept zte_f7005mv3 / zte,zxhn-f7005mv3 / zte_zxhn-f7005mv3
-- board_display_label(): 'ZTE ZXHN F7005MV3'
-- flash-layout detection: kernel offset 0x00700000 + ubi offset 0x01700000 +
-  ubi size 0x0e900000 (233 MiB) => compat 1.0 SingleUbiNoRescue
-- unit test: matching sysupgrade passes; F7015TV3 (230 MiB) / F7005TV3 (216 MiB)
-  siblings, compat 2.0 and transit .itb images are rejected; the F7015TV3 layout
-  must not satisfy an F7005MV3 board
----
- .../zte/zte-rs/crates/zte-ota/src/board.rs    | 139 ++++++++++++++++++
- 1 file changed, 139 insertions(+)
 
 diff --git a/package/zte/zte-rs/crates/zte-ota/src/board.rs b/package/zte/zte-rs/crates/zte-ota/src/board.rs
-index bdaac1b..4ea57a0 100644
+index bdaac1b2..4ea57a06 100644
 --- a/package/zte/zte-rs/crates/zte-ota/src/board.rs
 +++ b/package/zte/zte-rs/crates/zte-ota/src/board.rs
 @@ -405,6 +405,9 @@ pub fn normalize_board(raw: &str) -> String {
@@ -187,5 +176,5 @@ index bdaac1b..4ea57a0 100644
      fn detects_bpi_r4_without_proc_mtd_and_validates_fit_sysupgrade_invariants() {
          let root = temp_root("bpi-r4-fit");
 -- 
-2.50.1 (Apple Git-155)
+2.56.1
 

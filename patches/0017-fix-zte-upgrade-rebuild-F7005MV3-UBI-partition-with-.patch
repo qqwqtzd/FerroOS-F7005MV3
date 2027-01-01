@@ -1,12 +1,8 @@
-From dee8704ce6bb7084f29202a61c5c278a5be21cd1 Mon Sep 17 00:00:00 2001
+From 75bedbaf05658cbd456bf27a35ff46ca1653b84c Mon Sep 17 00:00:00 2001
 From: qqwqtzd <4132061+qqwqtzd@users.noreply.github.com>
-Date: Fri, 1 Jan 2027 02:20:11 +0800
-Subject: [PATCH] fix(zte-upgrade): rebuild F7005MV3 UBI partition with static
- rootfs on sysupgrade
+Date: Sat, 2 Jan 2027 04:00:54 +0800
+Subject: [PATCH 17/40] fix(zte-upgrade): rebuild F7005MV3 UBI partition with static  rootfs on sysupgrade
 
----
- .../zte/base-files/lib/upgrade/platform.sh    | 141 ++++++++++++++++++
- 1 file changed, 141 insertions(+)
 
 diff --git a/target/linux/zte/base-files/lib/upgrade/platform.sh b/target/linux/zte/base-files/lib/upgrade/platform.sh
 index 371214a5..d7c3edae 100644
@@ -168,5 +164,5 @@ index 371214a5..d7c3edae 100644
  					CI_KERNPART="kernel"
  					CI_UBIPART="ubi"
 -- 
-2.50.1 (Apple Git-155)
+2.56.1
 

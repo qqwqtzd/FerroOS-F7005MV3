@@ -1,23 +1,11 @@
-From e3ceceff01a1423ebc6da8e74fd45bafbe118462 Mon Sep 17 00:00:00 2001
-From: FerroOS F7005MV3 Port <bot@example.invalid>
-Date: Thu, 31 Dec 2026 09:43:53 +0800
-Subject: [PATCH 07/15] ferro-migrate: recognise F7005MV3 and compute compat
- 1.0 from 233 MiB UBI
+From 2dd781bb5ac9d02336cca3fbca84ce5079656660 Mon Sep 17 00:00:00 2001
+From: qqwqtzd <4132061+qqwqtzd@users.noreply.github.com>
+Date: Sat, 2 Jan 2027 03:44:40 +0800
+Subject: [PATCH 7/40] ferro-migrate: recognise F7005MV3 and compute compat  1.0 from 233 MiB UBI
 
-Without this, a zte,f7005mv3 sysroot fell through to the legacy 'has any
-ubi => compat 2.0' branch, contradicting the image metadata (compat 1.0).
-- env.rs: F7005MV3_BOARDS + is_f7005mv3_board(); include in is_ferro_onu_board()
-- early.rs: detect the 0x0e900000 (233 MiB) ubi partition => compat 1.0
-- tests.rs: suite_f7005mv3_wired_only_fresh_and_idempotent (early/main phases,
-  compat_version sync, LED/PON/network defaults, idempotent second pass)
----
- .../zte-rs/crates/ferro-migrate/src/early.rs  | 10 +++
- .../zte-rs/crates/ferro-migrate/src/env.rs    | 16 +++-
- .../zte-rs/crates/ferro-migrate/src/tests.rs  | 83 +++++++++++++++++++
- 3 files changed, 108 insertions(+), 1 deletion(-)
 
 diff --git a/package/zte/zte-rs/crates/ferro-migrate/src/early.rs b/package/zte/zte-rs/crates/ferro-migrate/src/early.rs
-index 90ba0a8..c45ad28 100644
+index 90ba0a84..c45ad284 100644
 --- a/package/zte/zte-rs/crates/ferro-migrate/src/early.rs
 +++ b/package/zte/zte-rs/crates/ferro-migrate/src/early.rs
 @@ -527,6 +527,7 @@ pub fn compute_compat_version(env: &Env) -> Option<&'static str> {
@@ -52,7 +40,7 @@ index 90ba0a8..c45ad28 100644
      if has_ubi_1c00 && has_rescue_0100 {
          Some("3.0")
 diff --git a/package/zte/zte-rs/crates/ferro-migrate/src/env.rs b/package/zte/zte-rs/crates/ferro-migrate/src/env.rs
-index b2896c5..6406e36 100644
+index b2896c50..6406e366 100644
 --- a/package/zte/zte-rs/crates/ferro-migrate/src/env.rs
 +++ b/package/zte/zte-rs/crates/ferro-migrate/src/env.rs
 @@ -37,6 +37,8 @@ pub const G7715V5_BOARDS: &[&str] = &[
@@ -90,10 +78,10 @@ index b2896c5..6406e36 100644
      }
  
 diff --git a/package/zte/zte-rs/crates/ferro-migrate/src/tests.rs b/package/zte/zte-rs/crates/ferro-migrate/src/tests.rs
-index e4a7eb5..82dc75f 100644
+index 659cef45..8cfcb56d 100644
 --- a/package/zte/zte-rs/crates/ferro-migrate/src/tests.rs
 +++ b/package/zte/zte-rs/crates/ferro-migrate/src/tests.rs
-@@ -1683,6 +1683,89 @@ mtd4: 0e600000 00020000 \"ubi\"
+@@ -1701,6 +1701,89 @@ mtd4: 0e600000 00020000 \"ubi\"
      assert!(!root.join("/etc/config/wireless").exists());
  }
  
@@ -184,5 +172,5 @@ index e4a7eb5..82dc75f 100644
  fn bpi_r4_migration_preserves_1800mhz_cpu_skips_zte_guards_and_keeps_ferro_dir() {
      let root = TestRoot::new("bpi-r4-clean");
 -- 
-2.50.1 (Apple Git-155)
+2.56.1
 

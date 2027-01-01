@@ -1,27 +1,11 @@
-From b6ee3f1e25a27ae029091717514ab03e68020a05 Mon Sep 17 00:00:00 2001
-From: FerroOS F7005MV3 Port <bot@example.invalid>
-Date: Thu, 31 Dec 2026 09:20:37 +0800
-Subject: [PATCH 02/15] zte: image: finish F7005MV3 profile (compat 1.0,
- wired-only packages)
+From 9415833b0fcb1be49812de43f49376e30877ed00 Mon Sep 17 00:00:00 2001
+From: qqwqtzd <4132061+qqwqtzd@users.noreply.github.com>
+Date: Sat, 2 Jan 2027 03:44:39 +0800
+Subject: [PATCH 2/40] zte: image: finish F7005MV3 profile (compat 1.0,  wired-only packages)
 
-The upstream Device/zte_f7005mv3 definition inherited the unconditional
-ZTE_ONU_COMMON_PACKAGES, which still pulls the G100-only zte-fttrd and
-zte-wifi7-runtime packages even though F7005MV3 has no Wi-Fi and no
-downstream FTTR. Mirror the F7015TV3 wired-only treatment:
-
-- DEVICE_COMPAT_VERSION := 1.0 + descriptive message
-  (16 MiB kernel @ 0x00700000 + 233 MiB UBI @ 0x01700000)
-- filter out zte-fttrd / zte-wifi7-runtime
-- add kmod-i2c-gpio, uboot-envtools and FERRO_IPSEC_PACKAGES
-- keep USB storage packages (F7005MV3 has USB 3.0 + USB 2.0)
-
-Also document the factory read-only layout in the profile comment.
----
- target/linux/zte/image/pon-onus.mk | 13 +++++++++++++
- 1 file changed, 13 insertions(+)
 
 diff --git a/target/linux/zte/image/pon-onus.mk b/target/linux/zte/image/pon-onus.mk
-index 41ffcab..f90efe5 100644
+index 322e740d..3741c2ae 100644
 --- a/target/linux/zte/image/pon-onus.mk
 +++ b/target/linux/zte/image/pon-onus.mk
 @@ -155,12 +155,25 @@ define Device/star_sg350h
@@ -51,5 +35,5 @@ index 41ffcab..f90efe5 100644
  endef
  TARGET_DEVICES += zte_f7005mv3
 -- 
-2.50.1 (Apple Git-155)
+2.56.1
 

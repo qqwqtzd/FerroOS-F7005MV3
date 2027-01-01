@@ -1,25 +1,15 @@
-From e5bc9d5e0409222bb1e620727ee8cf2538b12af8 Mon Sep 17 00:00:00 2001
+From eb874f6fbecab6eba315f6b390f5876e0125b0e0 Mon Sep 17 00:00:00 2001
 From: qqwqtzd <4132061+qqwqtzd@users.noreply.github.com>
-Date: Fri, 1 Jan 2027 02:20:11 +0800
-Subject: [PATCH 16/17] fix(ota,web): unblock local upload; same-version
+Date: Sat, 2 Jan 2027 04:00:54 +0800
+Subject: [PATCH 16/40] fix(ota,web): unblock local upload; same-version  rebuild OTA; guarded force flash
  rebuild OTA; guarded force flash
 
----
- .../zte/ferro-web/src/views/system/index.js   |  77 +++-
- .../zte-rs/crates/ferro-apid/src/backend.rs   |  10 +
- .../ferro-apid/src/domains_ops/system/ota.rs  | 364 ++++++++++++++++--
- .../src/domains_ops/system/tests.rs           | 136 ++++++-
- .../zte/zte-rs/crates/zte-ota/src/board.rs    |  16 +
- .../zte/zte-rs/crates/zte-ota/src/engine.rs   | 187 ++++++++-
- .../zte/zte-rs/crates/zte-ota/src/state.rs    |   8 +
- .../zte-rs/crates/zte-ota/src/transaction.rs  |  49 ++-
- 8 files changed, 781 insertions(+), 66 deletions(-)
 
-diff --git a/package/zte/ferro-web/src/views/system/index.js b/package/zte/ferro-web/src/views/system/index.js
-index 127569f2..9cca06c6 100644
---- a/package/zte/ferro-web/src/views/system/index.js
-+++ b/package/zte/ferro-web/src/views/system/index.js
-@@ -297,7 +297,10 @@ async function uploadBin(ctx, url, buf, { signal, ct = 'application/octet-stream
+diff --git a/package/zte/ferro-web/src/views/system/common.js b/package/zte/ferro-web/src/views/system/common.js
+index 029d26a6..43ff5d22 100644
+--- a/package/zte/ferro-web/src/views/system/common.js
++++ b/package/zte/ferro-web/src/views/system/common.js
+@@ -245,7 +245,10 @@ export async function uploadBin(ctx, url, buf, { signal, ct = 'application/octet
    }
    if (!res.ok) {
      on401(ctx, res);
@@ -31,7 +21,11 @@ index 127569f2..9cca06c6 100644
    }
    return d || { ok: true };
  }
-@@ -648,6 +651,7 @@ function localFlashCard(ctx, ota, g) {
+diff --git a/package/zte/ferro-web/src/views/system/ota-local.js b/package/zte/ferro-web/src/views/system/ota-local.js
+index ff1391d0..5a297775 100644
+--- a/package/zte/ferro-web/src/views/system/ota-local.js
++++ b/package/zte/ferro-web/src/views/system/ota-local.js
+@@ -25,6 +25,7 @@ export function localFlashCard(ctx, ota, g, { flashLock = null, onLockChange = n
    let err = '';
    let stg = null;
    let keep = true;
@@ -39,22 +33,22 @@ index 127569f2..9cca06c6 100644
    let ctrl = null;
    let seq = 0;
    let stopP = null;
-@@ -681,6 +685,7 @@ function localFlashCard(ctx, ota, g) {
+@@ -63,6 +64,7 @@ export function localFlashCard(ctx, ota, g, { flashLock = null, onLockChange = n
      ph = 'idle';
      err = '';
      stg = null;
 +    force = false;
+     syncMutex('idle');
      await clrSrv();
      ctx.store.toast('已取消上传并清理临时固件文件', 'warn');
-     paint();
-@@ -737,7 +742,24 @@ function localFlashCard(ctx, ota, g) {
-           note = '正在完成完整性校验与硬件兼容性预检…';
-           paint();
-         }
+@@ -110,7 +112,24 @@ export function localFlashCard(ctx, ota, g, { flashLock = null, onLockChange = n
+         const buf = typeof sl.arrayBuffer === 'function' ? await sl.arrayBuffer() : sl;
+         if (my !== seq || ac?.signal?.aborted) return;
+         if (fin) { note = '正在完成完整性校验与硬件兼容性预检…'; paint(); }
 -        last = await uploadBin(ctx, `/api/system/ota/upload?offset=${off}&total=${sz}&filename=${encodeURIComponent(name)}&final=${fin}`, buf, { signal: ac?.signal });
 +        const url = `/api/system/ota/upload?offset=${off}&total=${sz}&filename=${encodeURIComponent(name)}&final=${fin}`;
-+        // Background OTA checks are short-lived; retry transient 409/503 contention
-+        // instead of failing the whole upload with a misleading validation error.
++        // Background OTA checks can briefly hold the transaction lock; retry transient
++        // 409/503 contention instead of failing the whole upload with a misleading error.
 +        for (let attempt = 0; ; attempt += 1) {
 +          try {
 +            last = await uploadBin(ctx, url, buf, { signal: ac?.signal });
@@ -73,7 +67,7 @@ index 127569f2..9cca06c6 100644
          if (my !== seq || ac?.signal?.aborted) return;
          done = end;
          if (!fin) paint();
-@@ -747,7 +769,8 @@ function localFlashCard(ctx, ota, g) {
+@@ -120,7 +139,8 @@ export function localFlashCard(ctx, ota, g, { flashLock = null, onLockChange = n
        stg = last || {};
        ph = 'staged';
        keep = true;
@@ -83,18 +77,18 @@ index 127569f2..9cca06c6 100644
        paint();
      } catch (e) {
        if (my !== seq || e?.name === 'AbortError') return;
-@@ -761,7 +784,9 @@ function localFlashCard(ctx, ota, g) {
+@@ -135,7 +155,9 @@ export function localFlashCard(ctx, ota, g, { flashLock = null, onLockChange = n
    }
  
    function confirmFlash() {
--    if (!stg?.sysupgrade_test_ok || dis) return;
+-    if (!stg?.sysupgrade_test_ok || isDisabled()) return;
 +    const preOk = Boolean(stg?.sysupgrade_test_ok);
 +    const useForce = !preOk && force;
-+    if ((!preOk && !useForce) || dis) return;
++    if ((!preOk && !useForce) || isDisabled()) return;
      const eBox = h('div', null);
      const go = mkB('确认立即刷写', 'btn-danger', async () => {
        clr(eBox);
-@@ -769,7 +794,7 @@ function localFlashCard(ctx, ota, g) {
+@@ -143,7 +165,7 @@ export function localFlashCard(ctx, ota, g, { flashLock = null, onLockChange = n
        go.textContent = '刷写中…';
        try {
          const prevBootId = await readBootId();
@@ -103,7 +97,7 @@ index 127569f2..9cca06c6 100644
          ctx.store.closeModal();
          if (stopP) stopP();
          ph = 'flashing';
-@@ -777,7 +802,7 @@ function localFlashCard(ctx, ota, g) {
+@@ -152,7 +174,7 @@ export function localFlashCard(ctx, ota, g, { flashLock = null, onLockChange = n
            waitSec: 90,
            prevBootId,
            title: '正在写入新固件并重启，请勿切断电源！',
@@ -112,100 +106,83 @@ index 127569f2..9cca06c6 100644
            onBadge: setB,
          });
        } catch (e) {
-@@ -791,12 +816,14 @@ function localFlashCard(ctx, ota, g) {
+@@ -165,8 +187,9 @@ export function localFlashCard(ctx, ota, g, { flashLock = null, onLockChange = n
        stk(
          12,
          A('danger', '升级期间请勿断电', keep ? '将写入新固件并无损保留现有宽带、无线与防火墙配置，耗时约 90 秒。' : '将清空全部个人配置并恢复出厂默认，请确认已完成配置备份！'),
 +        useForce ? A('warn', '已启用强制更新（跳过兼容性校验）', '后端仍会校验镜像为本机型的合法 sysupgrade 包且分区尺寸不越界；若预检仍不通过会被直接拦截。请自行承担风险。') : null,
          eBox,
-         kv([
-           ['固件文件名', stg.filename || fName, MN_B],
-           ['固件体积', fmtBytes(stg.size_bytes || tot), MN],
-           ['SHA-256 指纹', stg.sha256 || '--', MN_S],
-           ['升级策略', keep ? '保留当前配置' : '清除全部配置'],
-+          ['兼容性预检', useForce ? '已强制忽略失败项' : '通过'],
-         ])
+-        kv([['固件文件名', stg.filename || fName, MN_B], ['固件体积', fmtBytes(stg.size_bytes || tot), MN], ['SHA-256 指纹', stg.sha256 || '--', MN_S], ['升级策略', keep ? '保留当前配置' : '清除全部配置']])
++        kv([['固件文件名', stg.filename || fName, MN_B], ['固件体积', fmtBytes(stg.size_bytes || tot), MN], ['SHA-256 指纹', stg.sha256 || '--', MN_S], ['升级策略', keep ? '保留当前配置' : '清除全部配置'], ['兼容性预检', useForce ? '已强制忽略失败项' : '通过']])
        ),
        mFoot(ctx, go)
-@@ -828,12 +855,12 @@ function localFlashCard(ctx, ota, g) {
+     );
+@@ -198,28 +221,34 @@ export function localFlashCard(ctx, ota, g, { flashLock = null, onLockChange = n
      if (ph === 'staged' && stg) {
        const ok = Boolean(stg.sysupgrade_test_ok);
        setB(ok ? 'ok' : 'danger', ok ? '预检通过' : '预检未通过');
--      const chk = h('input', { type: 'checkbox', class: 'apple-switch', checked: keep, disabled: !ok || dis });
-+      const chk = h('input', { type: 'checkbox', class: 'apple-switch', checked: keep, disabled: dis || (!ok && !force) });
+-      const chk = h('input', { type: 'checkbox', class: 'apple-switch', role: 'switch', checked: keep, disabled: !ok || dis });
++      const chk = h('input', { type: 'checkbox', class: 'apple-switch', role: 'switch', checked: keep, disabled: dis || (!ok && !force) });
        chk.checked = keep;
-       chk.addEventListener('change', () => {
-         keep = Boolean(chk.checked);
-       });
+       chk.addEventListener('change', () => { keep = Boolean(chk.checked); });
 -      host.appendChild(A(ok ? 'ok' : 'danger', ok ? '固件签名与机型兼容性校验通过' : '固件兼容性校验未通过', ok ? '已验证镜像完整且适配当前硬件，可安全升级。' : '当前镜像与本机硬件或分区不匹配，已拦截刷写。'));
 +      host.appendChild(A(ok ? 'ok' : 'danger', ok ? '固件签名与机型兼容性校验通过' : '固件兼容性校验未通过', ok ? '已验证镜像完整且适配当前硬件，可安全升级。' : '自动预检未通过；可勾选下方“强制更新固件”忽略兼容性校验失败项（仅同机型合法镜像可通过后端二次安全校验）。'));
-       host.appendChild(
-         kv([
-           ['固件文件', stg.filename || fName, MN_B],
-@@ -846,6 +873,15 @@ function localFlashCard(ctx, ota, g) {
+       host.appendChild(kv([['固件文件', stg.filename || fName, MN_B], ['镜像大小', fmtBytes(stg.size_bytes || tot), MN], ['SHA-256', stg.sha256 || '--', MN_S], ['兼容机型', `${stg.board || ota.compatible || '--'}`, MN]]));
+       if (stg.test_output && String(stg.test_output).trim()) {
          host.appendChild(h('pre', { class: 'code-block', style: { maxHeight: '100px' } }, String(stg.test_output).trim()));
        }
        host.appendChild(swRow('保留当前配置', '保留宽带账号、Wi-Fi 密码、端口转发及插件配置', chk));
 +      if (!ok) {
-+        const fChk = h('input', { type: 'checkbox', class: 'apple-switch', checked: force, disabled: dis });
++        const fChk = h('input', { type: 'checkbox', class: 'apple-switch', role: 'switch', checked: force, disabled: dis });
 +        fChk.checked = force;
-+        fChk.addEventListener('change', () => {
-+          force = Boolean(fChk.checked);
-+          paint();
-+        });
++        fChk.addEventListener('change', () => { force = Boolean(fChk.checked); paint(); });
 +        host.appendChild(swRow('强制更新固件（风险自负）', '跳过兼容性校验失败项；后端仍会核对同机型 sysupgrade 包、kernel FIT 与分区尺寸，不满足则拒绝刷写', fChk));
 +      }
        host.appendChild(
          h(
            'div',
-@@ -856,6 +892,7 @@ function localFlashCard(ctx, ota, g) {
-             async () => {
-               await clrSrv();
-               stg = null;
-+              force = false;
-               ph = 'idle';
-               err = '';
-               ctx.store.toast('已清除暂存固件', 'info');
-@@ -863,13 +900,13 @@ function localFlashCard(ctx, ota, g) {
-             },
-             { disabled: locked }
-           ),
+           { class: 'spread', style: { gap: '10px' } },
+-          mkB('取消并重选', '', async () => { await clrSrv(); stg = null; ph = 'idle'; err = ''; syncMutex('idle'); ctx.store.toast('已清除暂存固件', 'info'); paint(); }, { disabled: locked }),
 -          mkB('立即刷写并重启', 'btn-primary', confirmFlash, { disabled: !ok || dis })
++          mkB('取消并重选', '', async () => { await clrSrv(); stg = null; force = false; ph = 'idle'; err = ''; syncMutex('idle'); ctx.store.toast('已清除暂存固件', 'info'); paint(); }, { disabled: locked }),
 +          mkB('立即刷写并重启', 'btn-primary', confirmFlash, { disabled: dis || (!ok && !force) })
          )
        );
        return;
      }
-     setB(dis || ota.boot_confirmed == null ? 'muted' : ota.boot_confirmed ? 'ok' : 'warn', locked ? '回放只读' : nandRo ? '只读保护' : ota.boot_confirmed == null ? '启动状态未知' : ota.boot_confirmed ? '分区正常' : '启动待确认');
+ 
+     setB(dis || ota.boot_confirmed == null ? 'muted' : ota.boot_confirmed ? 'ok' : 'warn', locked ? '回放只读' : nandRo ? '只读保护' : onlineLocked() ? '在线升级中' : ota.boot_confirmed == null ? '启动状态未知' : ota.boot_confirmed ? '分区正常' : '启动待确认');
 -    if (err) host.appendChild(A('danger', '本地固件校验未通过', err));
 +    if (err) host.appendChild(A('danger', '本地固件上传失败', err));
      if (nandRo) host.appendChild(A('warn', '闪存只读保护已开启', '当前硬件闪存处于只读保护模式，已锁定刷写操作。'));
+     if (onlineLocked()) host.appendChild(A('info', '在线升级任务正在执行', '在线升级与本地刷写共享唯一刷写锁，请等待在线任务完成或取消后再操作。'));
      const dz = h(
-       'div',
-@@ -1196,6 +1233,8 @@ async function otaTab(ctx, reload, stateRef) {
+diff --git a/package/zte/ferro-web/src/views/system/ota-online.js b/package/zte/ferro-web/src/views/system/ota-online.js
+index 901d293d..3a01d87d 100644
+--- a/package/zte/ferro-web/src/views/system/ota-online.js
++++ b/package/zte/ferro-web/src/views/system/ota-online.js
+@@ -99,6 +99,8 @@ export function createOnlineOtaStage(ctx, { ota, nandRo, flashLock, onLockChange
    function startUpgrade() {
-     if (disposed || locked || nandRo) return;
+     if (disposed || locked || nandRo || localLocked()) return;
      const nv = fVer(st.latest_version || st.target_version || '新版本');
 +    const sameVer = fVer(st.latest_version || '') === fVer(st.current_version || '');
 +    const nvShow = sameVer ? `${nv}（同版本重新构建 ${String(st.latest_build_id || '').slice(0, 8)}）` : nv;
      const go = mkB('开始下载并升级', 'btn-primary', async () => {
        ctx.store.closeModal();
        stopP();
-@@ -1220,10 +1259,10 @@ async function otaTab(ctx, reload, stateRef) {
+@@ -124,8 +126,8 @@ export function createOnlineOtaStage(ctx, { ota, nandRo, flashLock, onLockChange
        }
      });
      ctx.store.openModal(
 -      `确认在线升级至 ${nv}`,
+-      stk(12, A(keep ? 'warn' : 'danger', '升级期间请保持供电稳定', `${fVer(st.current_version)} → ${nv}（${keep ? '保留当前配置' : '清除配置恢复默认'}），下载校验通过后自动写入重启。`), st.release_notes ? h('div', { class: 'ota-notes' }, st.release_notes) : null),
 +      `确认在线升级至 ${nvShow}`,
-       stk(
-         12,
--        A(keep ? 'warn' : 'danger', '升级期间请保持供电稳定', `${fVer(st.current_version)} → ${nv}（${keep ? '保留当前配置' : '清除配置恢复默认'}），下载校验通过后自动写入重启。`),
-+        A(keep ? 'warn' : 'danger', '升级期间请保持供电稳定', `${fVer(st.current_version)} → ${nvShow}（${keep ? '保留当前配置' : '清除配置恢复默认'}），下载校验通过后自动写入重启。`),
-         st.release_notes ? h('div', { class: 'ota-notes' }, st.release_notes) : null
-       ),
++      stk(12, A(keep ? 'warn' : 'danger', '升级期间请保持供电稳定', `${fVer(st.current_version)} → ${nvShow}（${keep ? '保留当前配置' : '清除配置恢复默认'}），下载校验通过后自动写入重启。`), st.release_notes ? h('div', { class: 'ota-notes' }, st.release_notes) : null),
        mFoot(ctx, go)
-@@ -1335,6 +1374,12 @@ async function otaTab(ctx, reload, stateRef) {
-       items.push(A('warn', `更新状态提醒${at ? `（${at}）` : ''}`, String(s.state_error || s.check_error || s.error || '在线升级检测异常')));
+     );
+   }
+@@ -211,10 +213,16 @@ export function createOnlineOtaStage(ctx, { ota, nandRo, flashLock, onLockChange
+       items.push(A('warn', `更新状态提醒${lastAt ? `（${lastAt}）` : ''}`, String(s.state_error || s.check_error || s.error || '在线升级检测异常')));
      }
      if (s.update_available && nv) {
 +      const sameVer = fVer(nv) === vL;
@@ -214,36 +191,28 @@ index 127569f2..9cca06c6 100644
 +        ? `${fVer(nv)}（同版本重新构建 ${shortB(s.latest_build_id)}）`
 +        : fVer(nv);
 +      const vLabel = sameVer && s.current_build_id ? `${vL} (${shortB(s.current_build_id)})` : vL;
-       const guardErr = nandRo
-         ? '闪存只读保护已开启，禁止刷写'
-         : s.board_supported === false
-@@ -1351,8 +1396,8 @@ async function otaTab(ctx, reload, stateRef) {
-           h(
-             'div',
-             { class: 'spread' },
--            h('strong', { style: { color: 'var(--accent)' } }, `发现新版本 ${fVer(nv)}${+s.download_size > 0 ? ` · ${fmtBytes(s.download_size)}` : ''}${at ? `（${at}）` : ''}`),
--            B('info', `${vL} → ${fVer(nv)}`)
-+            h('strong', { style: { color: 'var(--accent)' } }, `发现${sameVer ? '同版本重新构建' : '新版本'} ${nvLabel}${+s.download_size > 0 ? ` · ${fmtBytes(s.download_size)}` : ''}${at ? `（${at}）` : ''}`),
-+            B('info', `${vLabel} → ${sameVer ? `${fVer(nv)} (${shortB(s.latest_build_id)})` : fVer(nv)}`)
-           ),
+       const guardErr = nandRo ? '闪存只读保护已开启，禁止刷写' : lLock ? '本地固件上传或刷写进行中，已暂停在线升级' : s.board_supported === false ? '当前硬件型号不在支持列表中' : s.compat_matched === false ? '分区结构不兼容，需使用指定过渡包' : s.enough_ram === false ? s.ram_message || '当前可用内存不足，请重启释放内存后再试' : '';
+       items.push(
+         h('div', { class: 'ota-box ota-box-hi stack' },
+-          h('div', { class: 'spread' }, h('strong', { style: { color: 'var(--accent)' } }, `发现新版本 ${fVer(nv)}${+s.download_size > 0 ? ` · ${fmtBytes(s.download_size)}` : ''}${lastAt ? `（${lastAt}）` : ''}`), B('info', `${vL} → ${fVer(nv)}`)),
++          h('div', { class: 'spread' }, h('strong', { style: { color: 'var(--accent)' } }, `发现${sameVer ? '同版本重新构建' : '新版本'} ${nvLabel}${+s.download_size > 0 ? ` · ${fmtBytes(s.download_size)}` : ''}${lastAt ? `（${lastAt}）` : ''}`), B('info', `${vLabel} → ${sameVer ? `${fVer(nv)} (${shortB(s.latest_build_id)})` : fVer(nv)}`)),
            s.release_notes || s.message ? h('div', { class: 'ota-notes' }, s.release_notes || s.message) : null,
-           guardErr ? h('span', { class: 'hint', style: { color: 'var(--red)' } }, guardErr) : null,
-@@ -1395,7 +1440,9 @@ async function otaTab(ctx, reload, stateRef) {
-         const ok = +(st.checked_at || 0) > 0;
-         ctx.store.toast(
-           st.update_available
--            ? `发现新版本：${fVer(st.latest_version)}`
-+            ? (st.same_version_rebuild
-+                ? `发现同版本重新构建：${fVer(st.latest_version)} (${String(st.latest_build_id || '').slice(0, 8)})`
-+                : `发现新版本：${fVer(st.latest_version)}`)
-             : hasE
-               ? `检查异常：${st.check_error || st.error}`
-               : ok
+           guardErr ? h('span', { class: 'hint t-danger' }, guardErr) : null,
+           h('div', { class: 'spread' }, mkKeep(), mkB('立即升级', 'btn-primary', startUpgrade, { disabled: locked || Boolean(guardErr) })))
+@@ -242,7 +250,7 @@ export function createOnlineOtaStage(ctx, { ota, nandRo, flashLock, onLockChange
+       if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('ferro:ota-updated', { detail: st }));
+       const hasE = Boolean(st.check_error || st.error);
+       const ok = +(st.checked_at || 0) > 0;
+-      ctx.store.toast(st.update_available ? `发现新版本：${fVer(st.latest_version)}` : hasE ? `检查异常：${st.check_error || st.error}` : ok ? `已是最新版本：${fVer(st.current_version)}` : '暂未获取到远程更新清单', st.update_available ? 'info' : hasE || !ok ? 'warn' : 'ok');
++      ctx.store.toast(st.update_available ? (st.same_version_rebuild ? `发现同版本重新构建：${fVer(st.latest_version)} (${String(st.latest_build_id || '').slice(0, 8)})` : `发现新版本：${fVer(st.latest_version)}`) : hasE ? `检查异常：${st.check_error || st.error}` : ok ? `已是最新版本：${fVer(st.current_version)}` : '暂未获取到远程更新清单', st.update_available ? 'info' : hasE || !ok ? 'warn' : 'ok');
+     } catch (e) {
+       if (gen !== pollGeneration) return;
+       clr(stageBody);
 diff --git a/package/zte/zte-rs/crates/ferro-apid/src/backend.rs b/package/zte/zte-rs/crates/ferro-apid/src/backend.rs
-index af288256..767a036e 100644
+index ed49a096..35994af5 100644
 --- a/package/zte/zte-rs/crates/ferro-apid/src/backend.rs
 +++ b/package/zte/zte-rs/crates/ferro-apid/src/backend.rs
-@@ -4153,6 +4153,7 @@ fn ota_status_response(
+@@ -4352,6 +4352,7 @@ fn ota_status_response(
      );
      w.kv_str("layout_description", &dev.layout_description);
      w.kv_str("current_version", &dev.current_version);
@@ -251,7 +220,7 @@ index af288256..767a036e 100644
      w.kv_str("phase", state.phase.as_str());
      if let Some((_, message, request_id)) = &cancel_error {
          w.kv_bool("ok", false);
-@@ -4168,6 +4169,13 @@ fn ota_status_response(
+@@ -4367,6 +4368,13 @@ fn ota_status_response(
      if let Some(ref cc) = check_cache {
          w.kv_bool("update_available", cc.update_available);
          w.kv_opt_str("latest_version", cc.latest_version.as_deref());
@@ -265,7 +234,7 @@ index af288256..767a036e 100644
          w.kv_u64("checked_at", cc.checked_at);
          w.kv_opt_str("release_notes", cc.notes.as_deref());
          w.kv_opt_str(
-@@ -4184,6 +4192,8 @@ fn ota_status_response(
+@@ -4383,6 +4391,8 @@ fn ota_status_response(
      } else {
          w.kv_bool("update_available", false);
          w.kv_null("latest_version");
@@ -1456,5 +1425,5 @@ index e77bf5d8..f47c5385 100644
          || state.bytes_total != cache.size
          || state.expected_sha256 != cache.sha256
 -- 
-2.50.1 (Apple Git-155)
+2.56.1
 

@@ -1,34 +1,11 @@
-From 256422decb30a53987a9a3207301bb2b14c05537 Mon Sep 17 00:00:00 2001
+From ec9c7b1e354f2c3eb9e1e41fc40232df809f5556 Mon Sep 17 00:00:00 2001
 From: qqwqtzd <4132061+qqwqtzd@users.noreply.github.com>
-Date: Fri, 1 Jan 2027 20:16:59 +0800
-Subject: [PATCH] fix(setup): board-guard G100 lowlat daemon in wizard,
- board-aware texts, widen R12 migration
+Date: Sat, 2 Jan 2027 04:09:49 +0800
+Subject: [PATCH 38/40] fix(setup): board-guard G100 lowlat daemon in wizard,  board-aware texts, widen R12 migration
 
-The v6.3.1 setup wizard enabled /etc/init.d/g100s-lowlat and pushed
-zte-lowlat AQL unconditionally, but the G100 supervisor targets
-ZX279201 companion / MT7993 Wi-Fi 7 hardware that the wired-only,
-fanless F7005MV3 does not have (ferro-migrate reconcile_r10 already
-guards has_zx279201_conduit()).  Mirror the guard in the wizard:
-
-- setup_wizard/optimize.rs: enable/start g100s-lowlat and apply
-  zte-lowlat set-aql only on Wi-Fi boards; projection and applied-step
-  text no longer claim g100s-lowlat on wired-only boards.
-- setup_wizard/audit.rs: packet-steering recommendation is now
-  board-aware (Wi-Fi boards keep the g100s-lowlat + performance @
-  1200 MHz wording; wired-only boards get schedutil 500-1000 MHz).
-- ferro-migrate reconcile_r10: on non-companion boards, stop+disable a
-  wizard-enabled g100s-lowlat (converges existing F7005MV3 installs).
-- ferro-migrate reconcile_r12: also migrate the pre-0035 wizard
-  default minfreq 688128 (not only 500000) to schedutil/500000/1000000.
-- zte-hal boards.rs: F7005MV3 throttle_temp_c 85->75 to match the DTS
-  thermal-zone trip0 (patch 0035).
-
-Tests: ferro-migrate unit tests added for R10 wired-only convergence
-and R12 legacy 688128 min.  Full ferro-migrate suite passes (42/42);
-workspace cargo check clean.
 
 diff --git a/package/zte/zte-rs/crates/ferro-apid/src/setup_wizard/audit.rs b/package/zte/zte-rs/crates/ferro-apid/src/setup_wizard/audit.rs
-index a450803..ad160ab 100644
+index a4508037..ad160abc 100644
 --- a/package/zte/zte-rs/crates/ferro-apid/src/setup_wizard/audit.rs
 +++ b/package/zte/zte-rs/crates/ferro-apid/src/setup_wizard/audit.rs
 @@ -157,9 +157,15 @@ pub(super) fn evaluate_audit_for_board(
@@ -51,10 +28,10 @@ index a450803..ad160ab 100644
              auto_fixable: true,
              points: pts,
 diff --git a/package/zte/zte-rs/crates/ferro-apid/src/setup_wizard/optimize.rs b/package/zte/zte-rs/crates/ferro-apid/src/setup_wizard/optimize.rs
-index 1e58be7..64c4bae 100644
+index 9e551ec6..cb052c67 100644
 --- a/package/zte/zte-rs/crates/ferro-apid/src/setup_wizard/optimize.rs
 +++ b/package/zte/zte-rs/crates/ferro-apid/src/setup_wizard/optimize.rs
-@@ -931,8 +931,12 @@ pub fn handle_setup_optimize(
+@@ -944,8 +944,12 @@ pub fn handle_setup_optimize(
                      need_network_reload = true;
                  }
  
@@ -69,7 +46,7 @@ index 1e58be7..64c4bae 100644
                      let _ = crate::live_hw::run_cmd_capture_timeout(
                          "/etc/init.d/g100s-lowlat",
                          &["enable"],
-@@ -994,13 +998,16 @@ pub fn handle_setup_optimize(
+@@ -1007,13 +1011,16 @@ pub fn handle_setup_optimize(
              projected.steering_flows = 0;
              projected.cpu_governor = cpu_gov.to_string();
              projected.cpu_max_khz = Some(cpu_max_khz);
@@ -88,7 +65,7 @@ index 1e58be7..64c4bae 100644
                      cpu_max_khz / 1000
                  ),
              });
-@@ -1106,8 +1113,9 @@ pub fn handle_setup_optimize(
+@@ -1119,8 +1126,9 @@ pub fn handle_setup_optimize(
                      }
                  }
  
@@ -101,10 +78,10 @@ index 1e58be7..64c4bae 100644
                  }
  
 diff --git a/package/zte/zte-rs/crates/ferro-migrate/src/reconcile.rs b/package/zte/zte-rs/crates/ferro-migrate/src/reconcile.rs
-index ba6afcf..a30c202 100644
+index 889a4eac..e5212dbd 100644
 --- a/package/zte/zte-rs/crates/ferro-migrate/src/reconcile.rs
 +++ b/package/zte/zte-rs/crates/ferro-migrate/src/reconcile.rs
-@@ -1178,14 +1178,27 @@ pub fn reconcile_r9_leds(env: &Env) -> Result<bool, String> {
+@@ -1223,14 +1223,27 @@ pub fn reconcile_r9_leds(env: &Env) -> Result<bool, String> {
          .map_err(|e| format!("R9 commit system failed: {e}"))
  }
  
@@ -137,7 +114,7 @@ index ba6afcf..a30c202 100644
      }
  }
  
-@@ -1349,7 +1362,10 @@ pub fn reconcile_r12_f7005_cpufreq_default(env: &Env) -> Result<bool, String> {
+@@ -1394,7 +1407,10 @@ pub fn reconcile_r12_f7005_cpufreq_default(env: &Env) -> Result<bool, String> {
      let gov = cf.get("@cpufreq[0]", "governor").unwrap_or("");
      let min = cf.get("@cpufreq[0]", "minfreq").unwrap_or("");
      let max = cf.get("@cpufreq[0]", "maxfreq").unwrap_or("");
@@ -150,10 +127,10 @@ index ba6afcf..a30c202 100644
          cf.set("@cpufreq[0]", "minfreq", "500000");
          cf.set("@cpufreq[0]", "maxfreq", "1000000");
 diff --git a/package/zte/zte-rs/crates/ferro-migrate/src/tests.rs b/package/zte/zte-rs/crates/ferro-migrate/src/tests.rs
-index 639886f..8fb5edf 100644
+index af69364a..adb46f34 100644
 --- a/package/zte/zte-rs/crates/ferro-migrate/src/tests.rs
 +++ b/package/zte/zte-rs/crates/ferro-migrate/src/tests.rs
-@@ -1839,6 +1839,63 @@ mtd4: 0e900000 00020000 \"ubi\"
+@@ -1857,6 +1857,63 @@ mtd4: 0e900000 00020000 \"ubi\"
      assert_eq!(cf3.get("@cpufreq[0]", "maxfreq"), Some("1200000"));
      assert_eq!(cf3.get("@cpufreq[0]", "f7005_schedutil_default"), None);
      let _ = fs::remove_dir_all(root3.path());
@@ -218,7 +195,7 @@ index 639886f..8fb5edf 100644
  
  #[test]
 diff --git a/package/zte/zte-rs/crates/zte-hal/src/boards.rs b/package/zte/zte-rs/crates/zte-hal/src/boards.rs
-index c7f6d53..838096b 100644
+index c7f6d539..838096b2 100644
 --- a/package/zte/zte-rs/crates/zte-hal/src/boards.rs
 +++ b/package/zte/zte-rs/crates/zte-hal/src/boards.rs
 @@ -1195,7 +1195,9 @@ pub const BOARD_F7005MV3: BoardProfile = BoardProfile {
@@ -232,3 +209,6 @@ index c7f6d53..838096b 100644
          critical_temp_c: 100,
      },
      ports: QUAD_PORT_2P5G_PORTS,
+-- 
+2.56.1
+

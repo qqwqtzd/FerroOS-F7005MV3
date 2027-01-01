@@ -1,12 +1,8 @@
-From a710a915467fe9337895375603e9c16dd17dea20 Mon Sep 17 00:00:00 2001
+From f10d34bd5529ec7abf2f20e64f4e7a4ab4521652 Mon Sep 17 00:00:00 2001
 From: qqwqtzd <4132061+qqwqtzd@users.noreply.github.com>
-Date: Fri, 1 Jan 2027 02:45:09 +0800
-Subject: [PATCH 18/22] fix(wan): hide and reject nonexistent lan5 bridge port
- on 4-port F7005MV3
+Date: Sat, 2 Jan 2027 04:00:54 +0800
+Subject: [PATCH 18/40] fix(wan): hide and reject nonexistent lan5 bridge port  on 4-port F7005MV3
 
----
- .../zte-rs/crates/ferro-apid/src/wan_mode.rs  | 37 ++++++++++++++++++-
- 1 file changed, 36 insertions(+), 1 deletion(-)
 
 diff --git a/package/zte/zte-rs/crates/ferro-apid/src/wan_mode.rs b/package/zte/zte-rs/crates/ferro-apid/src/wan_mode.rs
 index f33096f3..bd7b5084 100644
@@ -71,5 +67,5 @@ index f33096f3..bd7b5084 100644
              &make_req(r#"{"mode":"bridge","bridge_port":"lan4"}"#),
              Some(&dir),
 -- 
-2.50.1 (Apple Git-155)
+2.56.1
 

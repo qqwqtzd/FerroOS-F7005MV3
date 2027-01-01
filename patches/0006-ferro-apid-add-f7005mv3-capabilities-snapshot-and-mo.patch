@@ -1,25 +1,11 @@
-From 7f80acbcb741c6823f7990fce4b0b6639f007d27 Mon Sep 17 00:00:00 2001
-From: FerroOS F7005MV3 Port <bot@example.invalid>
-Date: Thu, 31 Dec 2026 09:43:53 +0800
-Subject: [PATCH 06/15] ferro-apid: add f7005mv3 capabilities snapshot and
- model labels
+From 24b5187d08803d7c90cbb11b4fe10ae42a8809f6 Mon Sep 17 00:00:00 2001
+From: qqwqtzd <4132061+qqwqtzd@users.noreply.github.com>
+Date: Sat, 2 Jan 2027 03:44:39 +0800
+Subject: [PATCH 6/40] ferro-apid: add f7005mv3 capabilities snapshot and  model labels
 
-- BoardCapabilities::detect(): match zte,f7005mv3 / zte,zxhn-f7005mv3
-- f7005mv3(): ubi 233 MiB, has_usb=true (USB 3.0 + 2.0), no Wi-Fi / no FTTR,
-  1x2.5G + 3x1G ports from BOARD_F7005MV3, USB-WAN D-22 left conservative
-  (smac0_free_probe_pending) until verified on hardware
-- capability_rev_u16(): 22
-- live_hw model label 'F7005MV3'; ferro_vault ZX NPU whitelist entry
-- unit test: detection, JSON contract, TruthSnapshot and OTA apply guards
-  (matching board=202, sibling F7015TV3 / compat 2.0 = 409)
----
- .../crates/ferro-apid/src/ferro_vault.rs      |   2 +-
- .../crates/ferro-apid/src/live_hw/system.rs   |   2 +
- .../zte-rs/crates/ferro-apid/src/snapshot.rs  | 209 ++++++++++++++++++
- 3 files changed, 212 insertions(+), 1 deletion(-)
 
 diff --git a/package/zte/zte-rs/crates/ferro-apid/src/ferro_vault.rs b/package/zte/zte-rs/crates/ferro-apid/src/ferro_vault.rs
-index 9bb3318..b13b58f 100644
+index 9bb33183..b13b58f6 100644
 --- a/package/zte/zte-rs/crates/ferro-apid/src/ferro_vault.rs
 +++ b/package/zte/zte-rs/crates/ferro-apid/src/ferro_vault.rs
 @@ -3543,7 +3543,7 @@ pub fn plan_vault_import(
@@ -32,7 +18,7 @@ index 9bb3318..b13b58f 100644
          let mut details = Vec::new();
          let mut total_cidrs = 0usize;
 diff --git a/package/zte/zte-rs/crates/ferro-apid/src/live_hw/system.rs b/package/zte/zte-rs/crates/ferro-apid/src/live_hw/system.rs
-index 73f20df..f823801 100644
+index 579cd176..2dc1ef96 100644
 --- a/package/zte/zte-rs/crates/ferro-apid/src/live_hw/system.rs
 +++ b/package/zte/zte-rs/crates/ferro-apid/src/live_hw/system.rs
 @@ -46,6 +46,8 @@ pub(super) fn read_device_compat_and_model_in(sysroot: Option<&Path>) -> (String
@@ -45,7 +31,7 @@ index 73f20df..f823801 100644
          "F7715TV3".to_string()
      } else if lc.contains("g7615v2") {
 diff --git a/package/zte/zte-rs/crates/ferro-apid/src/snapshot.rs b/package/zte/zte-rs/crates/ferro-apid/src/snapshot.rs
-index 8abdbcd..48f31c6 100644
+index 8abdbcdc..48f31c6d 100644
 --- a/package/zte/zte-rs/crates/ferro-apid/src/snapshot.rs
 +++ b/package/zte/zte-rs/crates/ferro-apid/src/snapshot.rs
 @@ -579,6 +579,11 @@ impl BoardCapabilities {
@@ -286,5 +272,5 @@ index 8abdbcd..48f31c6 100644
      fn bpi_r4_sysroot_capabilities_mtk_wed_dynamic_ports_and_zero_zte_degradation() {
          let dir = std::env::temp_dir().join(format!("fa4_snap_bpi_r4_{}", std::process::id()));
 -- 
-2.50.1 (Apple Git-155)
+2.56.1
 

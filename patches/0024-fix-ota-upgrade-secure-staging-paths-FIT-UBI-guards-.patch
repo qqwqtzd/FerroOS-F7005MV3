@@ -1,17 +1,8 @@
-From 5967b796c45f6b69b60ae8313b0eca4be8795070 Mon Sep 17 00:00:00 2001
+From 9f585c3cd9ce9fb07044279f578399e340296a39 Mon Sep 17 00:00:00 2001
 From: qqwqtzd <4132061+qqwqtzd@users.noreply.github.com>
-Date: Fri, 1 Jan 2027 10:19:27 +0800
-Subject: [PATCH 24/27] fix(ota,upgrade): secure staging paths, FIT/UBI guards,
- upgrade error handling
+Date: Sat, 2 Jan 2027 04:01:28 +0800
+Subject: [PATCH 24/40] fix(ota,upgrade): secure staging paths, FIT/UBI guards,  upgrade error handling
 
----
- .../src/domains_ops/system/general.rs         | 18 ++++--
- .../ferro-apid/src/domains_ops/system/ota.rs  | 54 +++++++++++++-----
- .../src/domains_ops/system/tests.rs           |  1 +
- .../zte-rs/crates/ferro-apid/src/server.rs    |  9 ++-
- .../zte/base-files/lib/upgrade/platform.sh    | 56 ++++++++++++++-----
- .../lib/preinit/05_zte_ubi_overlay_prepare    |  2 +-
- 6 files changed, 102 insertions(+), 38 deletions(-)
 
 diff --git a/package/zte/zte-rs/crates/ferro-apid/src/domains_ops/system/general.rs b/package/zte/zte-rs/crates/ferro-apid/src/domains_ops/system/general.rs
 index 4c893b59..fbdd3be8 100644
@@ -187,10 +178,10 @@ index 1dbda1d5..e2450dc3 100644
      let mut kernel = vec![0u8; 4096];
      kernel[..4].copy_from_slice(&[0xd0, 0x0d, 0xfe, 0xed]);
 diff --git a/package/zte/zte-rs/crates/ferro-apid/src/server.rs b/package/zte/zte-rs/crates/ferro-apid/src/server.rs
-index 12dc2dce..505b5425 100644
+index 02f870df..dba67018 100644
 --- a/package/zte/zte-rs/crates/ferro-apid/src/server.rs
 +++ b/package/zte/zte-rs/crates/ferro-apid/src/server.rs
-@@ -3318,9 +3318,12 @@ fn dispatch_rest(
+@@ -3361,9 +3361,12 @@ fn dispatch_rest(
              handle_system_general_post(req, &shared.tx_state_dir, &board, req_id)
          }
          ("GET", "/api/system/services") => handle_system_services_get(sysroot, &board),
@@ -340,5 +331,5 @@ index 316c60f9..8ed69113 100644
  			zte_ubi_ensure_nodes
  			return 0
 -- 
-2.50.1 (Apple Git-155)
+2.56.1
 

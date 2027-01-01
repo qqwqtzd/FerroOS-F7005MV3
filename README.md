@@ -90,7 +90,8 @@
 | `0040` | DNS 查询日志内置 24 小时保留：ferro-apid 后台每 30 分钟按时间戳把 `/tmp/dnsmasq-query.log` 裁到最近 24h（原地重写不换 inode、处理跨年月份回绕、64 MiB 兜底），不再依赖 cron；前端去掉「Top 域名」提示行 |
 
 > 每条补丁的根因与验证写在 `patches/*.patch` 的提交正文里，`git log --oneline` 可看全貌。
-> 补丁基于上游 tag `v6.3.1` 用 `git format-patch` 生成，`scripts/validate-patches.sh` 负责重放验证。
+> 补丁基于上游 tag `v7.0.2` 用 `git format-patch` 生成，`scripts/validate-patches.sh` 负责重放验证。
+> 2027-01-02 已从 v6.3.1 基线 rebase 到 v7.0.2（v7 重写了 Web UI，0013/0016/0022/0027/0029/0036/0039 的前端改动已按 v7 模块重新落位）。
 
 ## OTA 在线升级
 
@@ -125,10 +126,10 @@ Workflow：[`.github/workflows/sync-and-build.yml`](.github/workflows/sync-and-b
 ```sh
 # 手动触发（force=true 重编同版本；skip_build=true 只验证补丁）
 gh workflow run sync-and-build.yml -R qqwqtzd/FerroOS-F7005MV3 --ref main \
-  -f upstream_tag=v6.3.1 -f force=true -f skip_build=false
+  -f upstream_tag=v7.0.2 -f force=true -f skip_build=false
 
 # 本地验证补丁能干净应用到上游 tag
-sh scripts/validate-patches.sh v6.3.1
+sh scripts/validate-patches.sh v7.0.2
 
 # 相关 Rust 测试（离线、零外部 crate）
 cd upstream/package/zte/zte-rs && cargo test --offline --locked \
@@ -138,7 +139,7 @@ cd upstream/package/zte/zte-rs && cargo test --offline --locked \
 ## 仓库结构
 
 ```text
-patches/            40 个 git-format-patch 补丁（基于上游 v6.3.1）
+patches/            40 个 git-format-patch 补丁（基于上游 v7.0.2）
 scripts/            validate-patches.sh（补丁重放验证）· ota_keygen.py（OTA 密钥生成）
 ota/                release-current.pub（OTA 公钥，指纹 14c87e468acc0f5f）
 .github/workflows/  sync-and-build.yml（跟随上游构建 + OTA 发布）
@@ -153,9 +154,9 @@ PLAN.md             可行性研究 / 缺口清单 / 刷机路线 / OTA 方案
 - 改动走**分支 + PR**（`fix/xxx`、`docs/xxx`），不直接推 `main`；不 force‑push 已发布分支。
 - commit 使用 GitHub 身份（`qqwqtzd <4132061+qqwqtzd@users.noreply.github.com>`）与 Conventional Commits
   （如 `fix(pon): …`），正文写根因与验证。
-- 改补丁后必须 `sh scripts/validate-patches.sh v6.3.1` 通过，并跑相关 Rust / Python 测试。
+- 改补丁后必须 `sh scripts/validate-patches.sh v7.0.2` 通过，并跑相关 Rust / Python 测试。
 - 不提交任何 secret、私钥、真实 SN / MAC / LOID；Issue / PR 里的日志先脱敏。
-- 上游 PR：fork [Heroicus/FerroOS](https://github.com/Heroicus/FerroOS)，从 `v6.3.1` 建 `port/f7005mv3`，
+- 上游 PR：fork [Heroicus/FerroOS](https://github.com/Heroicus/FerroOS)，从 `v7.0.2` 建 `port/f7005mv3`，
   `git am -3 patches/*.patch`，引用 [issue #8](https://github.com/Heroicus/FerroOS/issues/8)（详见 [docs/UPSTREAM_PR.md](docs/UPSTREAM_PR.md)）。
 
 ## 文档索引

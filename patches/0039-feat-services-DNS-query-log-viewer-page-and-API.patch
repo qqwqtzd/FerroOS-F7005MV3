@@ -1,70 +1,50 @@
-From 962f14aaa4f4bba0f9b04ce96f5f26483bb975a7 Mon Sep 17 00:00:00 2001
+From 29262e22ac124ad593278e1be2ff4a6103073654 Mon Sep 17 00:00:00 2001
 From: qqwqtzd <4132061+qqwqtzd@users.noreply.github.com>
-Date: Fri, 1 Jan 2027 22:31:08 +0800
-Subject: [PATCH] feat(services): DNS query log viewer page and API (patch
- 0039)
-MIME-Version: 1.0
-Content-Type: text/plain; charset=UTF-8
-Content-Transfer-Encoding: 8bit
+Date: Sat, 2 Jan 2027 04:10:29 +0800
+Subject: [PATCH 39/40] feat(services): DNS query log viewer page and API (patch  0039)
+ (patch 0039)
 
-dnsmasq runs with logqueries=1 but the only way to see per-client
-lookups was SSH.  Add a read-mostly viewer:
 
-- ferro-apid domains_ops/dns_querylog.rs:
-  * GET  /api/services/dns/querylog        tail-style list (client/domain
-    filters, limit, newest first, total_lines + capacity_reached)
-  * GET  /api/services/dns/querylog/stats  24h window, qtype split,
-    top domains / top clients
-  * GET/POST /api/services/dns/querylog/config  toggle uci
-    dhcp.@dnsmasq[0].logqueries + logfacility=/tmp/dnsmasq-query.log
-    and reload dnsmasq (live only; verifies uci applied)
-  * POST /api/services/dns/querylog/clear   truncate log (live only)
-  Parses standard dnsmasq 2.93 log lines (query/reply/forwarded/
-  cached), skips startup chatter, refuses >64 MiB files, never writes
-  to flash (RAM-only log by design).
-- ferro-web services view: new 'DNS 查询日志' card on the DNS page with
-  enable switch, clear button, client/domain filters, stat tiles,
-  Top-domain hint, JSON export.
-- 7 unit tests (parser, filters/window, aggregation, 64 MiB guard,
-  handler JSON with sysroot, missing file).
-
-Validation: cargo test -p ferro-apid --lib dns_querylog (7/7);
-cargo check --workspace clean; node --check on the modified JS.
-
-diff --git a/package/zte/ferro-web/src/views/services/index.js b/package/zte/ferro-web/src/views/services/index.js
-index 1fe662e..f75598f 100644
---- a/package/zte/ferro-web/src/views/services/index.js
-+++ b/package/zte/ferro-web/src/views/services/index.js
-@@ -2,7 +2,7 @@
- // FerroOS 6.2.0 Intranet Services — Symmetrical Navigation, Zero Collapsibles, Strict Table Alignment
- 
+diff --git a/package/zte/ferro-web/src/views/services/dns.js b/package/zte/ferro-web/src/views/services/dns.js
+index 58e85d7d..07b5d905 100644
+--- a/package/zte/ferro-web/src/views/services/dns.js
++++ b/package/zte/ferro-web/src/views/services/dns.js
+@@ -4,12 +4,13 @@
  import {
--  fmtBytes, fmtDuration, fmtTimestamp, h, copyText, clearEl, patchChildren,
-+  fmtBytes, fmtDuration, fmtTimestamp, h, copyText, clearEl, patchChildren, downloadBlob,
-   renderField as fi, renderSelect as so, renderModalActions as mf,
-   renderSwitchRow as sw, renderPasswordToggle as pwdEye, renderAlert as al,
-   renderBadge as bg, renderCard as cd, renderDataTable as dt, renderStatTile as tile, renderTabs as tabs,
-@@ -697,9 +697,11 @@ async function renderDns(c, rel, vs) {
+   h, patchChildren, renderField as fi, renderModalActions as mf,
+   renderSwitchRow as sw, renderAlert as al, renderBadge as bg,
++  fmtBytes, clearEl, downloadBlob, renderStatTile as tile,
+ } from '../../lib/ui-kit.js';
+ import {
+   API, DNS_PRE, PRI, arr, tr, lo, el, st, rw, re, gr, mn, mt,
+   inp, num, chk, bt, on, card, modal, tbl, pills, asB, isRep,
+   msg, eTxt, gW, aBtn, actBtn, post, mSave, delB, findRecords,
+-  isV4, isV6, isDom, isDns,
++  isV4, isV6, isDom, isDns, DNG,
+ } from './common.js';
+ 
+ export async function renderDns(c, rel, vs) {
+@@ -144,12 +145,150 @@ export async function renderDns(c, rel, vs) {
    }
    paintH();
  
 +  const ql = await createDnsQueryLog(c, vs);
    const node = st(
-     card('DNS 设置', upstream, null, form),
+     card('DNS 策略与缓存设置', upstream, null, form),
 -    card('本地域名解析 (Hosts)', hB, actBtn(c, '+ 添加域名解析', () => openH(null), { cls: PRI }), hH)
 +    card('本地域名解析 (Hosts)', hB, actBtn(c, '+ 添加域名解析', () => openH(null), { cls: PRI }), hH),
 +    ql
    );
    on(form, 'input', () => { dnsDirty = true; });
    on(form, 'change', () => { dnsDirty = true; });
-@@ -707,6 +709,144 @@ async function renderDns(c, rel, vs) {
+   node._sseBusy = () => dnsDirty;
    return node;
  }
- 
++
 +// ============================================================================
-+// 2b. DNS 查询日志（dnsmasq logqueries，RAM-only；见补丁 0039）
++// DNS 查询日志（dnsmasq logqueries，RAM-only；补丁 0039 + 0040）
 +// ============================================================================
-+const DNSQL = `${S}dns/querylog`;
++const DNSQL = `${API.dns}/querylog`;
 +
 +function createDnsQueryLog(c, vs) {
 +  const self = el('div', 'stack ql-panel');
@@ -92,8 +72,6 @@ index 1fe662e..f75598f 100644
 +    setStat('查询总数', String(stats.queries_total ?? 0), `24h ${stats.last_24h_queries ?? 0}`);
 +    setStat('A / AAAA / HTTPS', `${stats.a_queries ?? 0} / ${stats.aaaa_queries ?? 0} / ${stats.https_queries ?? 0}`);
 +    setStat('应答 / 缓存', `${stats.reply_total ?? 0} / ${stats.cached_total ?? 0}`);
-+    const top = arr(stats.top_domains).slice(0, 6).map((x) => `${x.domain} ×${x.count}`).join(' · ');
-+    if (top) statRow.appendChild(el('div', 'hint', `Top 域名：${top}`));
 +  }
 +
 +  function paintTable() {
@@ -153,7 +131,7 @@ index 1fe662e..f75598f 100644
 +
 +  async function exportJson() {
 +    if (!entries.length) { msg(c, '当前没有可导出的记录', 'info'); return; }
-+    downloadBlob(`dns-querylog-${Date.now()}.json`, new Blob([JSON.stringify(entries, null, 2)], { type: 'application/json' }));
++    downloadBlob(new Blob([JSON.stringify(entries, null, 2)], { type: 'application/json' }), `dns-querylog-${Date.now()}.json`);
 +    msg(c, `已导出 ${entries.length} 条记录`, 'ok');
 +  }
 +
@@ -198,13 +176,9 @@ index 1fe662e..f75598f 100644
 +  self._sseBusy = () => false;
 +  return self;
 +}
-+
- // (LAN Gateway & Static Routes are now unified in renderDhcp's 3-tab hub above)
- 
- // ============================================================================
 diff --git a/package/zte/zte-rs/crates/ferro-apid/src/domains_ops/dns_querylog.rs b/package/zte/zte-rs/crates/ferro-apid/src/domains_ops/dns_querylog.rs
 new file mode 100644
-index 0000000..28281ca
+index 00000000..28281ca6
 --- /dev/null
 +++ b/package/zte/zte-rs/crates/ferro-apid/src/domains_ops/dns_querylog.rs
 @@ -0,0 +1,585 @@
@@ -794,7 +768,7 @@ index 0000000..28281ca
 +    }
 +}
 diff --git a/package/zte/zte-rs/crates/ferro-apid/src/domains_ops/mod.rs b/package/zte/zte-rs/crates/ferro-apid/src/domains_ops/mod.rs
-index 070369d..0047b08 100644
+index 070369da..0047b081 100644
 --- a/package/zte/zte-rs/crates/ferro-apid/src/domains_ops/mod.rs
 +++ b/package/zte/zte-rs/crates/ferro-apid/src/domains_ops/mod.rs
 @@ -17,6 +17,7 @@ mod lab;
@@ -818,7 +792,7 @@ index 070369d..0047b08 100644
      handle_services_ddns_get, handle_services_ddns_post, handle_services_dhcp_get,
      handle_services_dhcp_post, handle_services_dns_get, handle_services_dns_post,
 diff --git a/package/zte/zte-rs/crates/ferro-apid/src/server.rs b/package/zte/zte-rs/crates/ferro-apid/src/server.rs
-index 6e30037..ef21bc0 100644
+index 7c94a68e..68333362 100644
 --- a/package/zte/zte-rs/crates/ferro-apid/src/server.rs
 +++ b/package/zte/zte-rs/crates/ferro-apid/src/server.rs
 @@ -59,7 +59,9 @@ use crate::domains_ops::{
@@ -832,7 +806,7 @@ index 6e30037..ef21bc0 100644
      handle_services_dns_get, handle_services_dns_post, handle_services_files, handle_services_lan,
      handle_services_netports, handle_services_routes_get, handle_services_routes_post,
      handle_services_tools_get, handle_services_tools_run, handle_system_backup_status,
-@@ -3240,6 +3242,21 @@ fn dispatch_rest(
+@@ -3243,6 +3245,21 @@ fn dispatch_rest(
          ("POST", "/api/services/dns") => {
              handle_services_dns_post(req, &shared.tx_state_dir, &board, req_id)
          }
@@ -854,3 +828,6 @@ index 6e30037..ef21bc0 100644
          ("GET", "/api/services/routes") => {
              handle_services_routes_get(sysroot, &shared.tx_state_dir, &board)
          }
+-- 
+2.56.1
+

@@ -1,12 +1,8 @@
-From 1a294b5b648454a8a1bf0c69af7c3fef48791a22 Mon Sep 17 00:00:00 2001
+From 2fbda8eb73c3e39be008c273bbdf8492e82d9bd1 Mon Sep 17 00:00:00 2001
 From: qqwqtzd <4132061+qqwqtzd@users.noreply.github.com>
-Date: Fri, 1 Jan 2027 11:31:39 +0800
-Subject: [PATCH] fix(upgrade): drop tr dependency in F7005 board CONTROL check
- (ramfs stage2)
+Date: Sat, 2 Jan 2027 04:09:23 +0800
+Subject: [PATCH 34/40] fix(upgrade): drop tr dependency in F7005 board CONTROL check  (ramfs stage2)
 
----
- target/linux/zte/base-files/lib/upgrade/platform.sh | 2 +-
- 1 file changed, 1 insertion(+), 1 deletion(-)
 
 diff --git a/target/linux/zte/base-files/lib/upgrade/platform.sh b/target/linux/zte/base-files/lib/upgrade/platform.sh
 index 3216b7ec..bda38b6a 100644
@@ -22,5 +18,5 @@ index 3216b7ec..bda38b6a 100644
  	return 0
  }
 -- 
-2.50.1 (Apple Git-155)
+2.56.1
 
