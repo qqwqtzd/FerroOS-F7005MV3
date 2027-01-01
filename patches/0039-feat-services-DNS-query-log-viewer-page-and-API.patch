@@ -1,0 +1,856 @@
+From 962f14aaa4f4bba0f9b04ce96f5f26483bb975a7 Mon Sep 17 00:00:00 2001
+From: qqwqtzd <4132061+qqwqtzd@users.noreply.github.com>
+Date: Fri, 1 Jan 2027 22:31:08 +0800
+Subject: [PATCH] feat(services): DNS query log viewer page and API (patch
+ 0039)
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+dnsmasq runs with logqueries=1 but the only way to see per-client
+lookups was SSH.  Add a read-mostly viewer:
+
+- ferro-apid domains_ops/dns_querylog.rs:
+  * GET  /api/services/dns/querylog        tail-style list (client/domain
+    filters, limit, newest first, total_lines + capacity_reached)
+  * GET  /api/services/dns/querylog/stats  24h window, qtype split,
+    top domains / top clients
+  * GET/POST /api/services/dns/querylog/config  toggle uci
+    dhcp.@dnsmasq[0].logqueries + logfacility=/tmp/dnsmasq-query.log
+    and reload dnsmasq (live only; verifies uci applied)
+  * POST /api/services/dns/querylog/clear   truncate log (live only)
+  Parses standard dnsmasq 2.93 log lines (query/reply/forwarded/
+  cached), skips startup chatter, refuses >64 MiB files, never writes
+  to flash (RAM-only log by design).
+- ferro-web services view: new 'DNS 查询日志' card on the DNS page with
+  enable switch, clear button, client/domain filters, stat tiles,
+  Top-domain hint, JSON export.
+- 7 unit tests (parser, filters/window, aggregation, 64 MiB guard,
+  handler JSON with sysroot, missing file).
+
+Validation: cargo test -p ferro-apid --lib dns_querylog (7/7);
+cargo check --workspace clean; node --check on the modified JS.
+
+diff --git a/package/zte/ferro-web/src/views/services/index.js b/package/zte/ferro-web/src/views/services/index.js
+index 1fe662e..f75598f 100644
+--- a/package/zte/ferro-web/src/views/services/index.js
++++ b/package/zte/ferro-web/src/views/services/index.js
+@@ -2,7 +2,7 @@
+ // FerroOS 6.2.0 Intranet Services — Symmetrical Navigation, Zero Collapsibles, Strict Table Alignment
+ 
+ import {
+-  fmtBytes, fmtDuration, fmtTimestamp, h, copyText, clearEl, patchChildren,
++  fmtBytes, fmtDuration, fmtTimestamp, h, copyText, clearEl, patchChildren, downloadBlob,
+   renderField as fi, renderSelect as so, renderModalActions as mf,
+   renderSwitchRow as sw, renderPasswordToggle as pwdEye, renderAlert as al,
+   renderBadge as bg, renderCard as cd, renderDataTable as dt, renderStatTile as tile, renderTabs as tabs,
+@@ -697,9 +697,11 @@ async function renderDns(c, rel, vs) {
+   }
+   paintH();
+ 
++  const ql = await createDnsQueryLog(c, vs);
+   const node = st(
+     card('DNS 设置', upstream, null, form),
+-    card('本地域名解析 (Hosts)', hB, actBtn(c, '+ 添加域名解析', () => openH(null), { cls: PRI }), hH)
++    card('本地域名解析 (Hosts)', hB, actBtn(c, '+ 添加域名解析', () => openH(null), { cls: PRI }), hH),
++    ql
+   );
+   on(form, 'input', () => { dnsDirty = true; });
+   on(form, 'change', () => { dnsDirty = true; });
+@@ -707,6 +709,144 @@ async function renderDns(c, rel, vs) {
+   return node;
+ }
+ 
++// ============================================================================
++// 2b. DNS 查询日志（dnsmasq logqueries，RAM-only；见补丁 0039）
++// ============================================================================
++const DNSQL = `${S}dns/querylog`;
++
++function createDnsQueryLog(c, vs) {
++  const self = el('div', 'stack ql-panel');
++  let enabled = false, fileBytes = 0, logFile = '/tmp/dnsmasq-query.log';
++  let entries = [], stats = null, totalLines = 0, capacityReached = false, loading = false;
++  let domainQ = tr(vs?.qlDomain || ''), clientQ = tr(vs?.qlClient || '');
++
++  const swCtl = chk(false, { 'aria-label': '记录 DNS 查询日志' });
++  const sizeB = bg('muted', '0 B');
++  const statRow = el('div', 'svc-kpi-grid');
++  const tblHost = h('div');
++  const noteHost = el('div');
++  const domI = inp(domainQ, '按域名关键字过滤，如 baidu.com', { 'aria-label': '域名过滤' });
++  const cliI = inp(clientQ, '按客户端 IP 过滤，如 192.168.1.121', { 'aria-label': '客户端过滤' });
++  const refreshB = bt('刷新', () => void load(false));
++  const clearB = bt('清空日志', () => void clearLog(), DNG, { 'data-mutates-hw': 'true' });
++
++  function setStat(label, value, sub) {
++    statRow.appendChild(tile(label, value, sub || '', 'neutral'));
++  }
++
++  function renderStats() {
++    clearEl(statRow);
++    if (!stats) return;
++    setStat('查询总数', String(stats.queries_total ?? 0), `24h ${stats.last_24h_queries ?? 0}`);
++    setStat('A / AAAA / HTTPS', `${stats.a_queries ?? 0} / ${stats.aaaa_queries ?? 0} / ${stats.https_queries ?? 0}`);
++    setStat('应答 / 缓存', `${stats.reply_total ?? 0} / ${stats.cached_total ?? 0}`);
++    const top = arr(stats.top_domains).slice(0, 6).map((x) => `${x.domain} ×${x.count}`).join(' · ');
++    if (top) statRow.appendChild(el('div', 'hint', `Top 域名：${top}`));
++  }
++
++  function paintTable() {
++    clearEl(tblHost);
++    if (!enabled && !entries.length) {
++      tblHost.appendChild(al('info', 'DNS 查询日志尚未开启',
++        '开启后 dnsmasq 会把每个终端的 DNS 查询实时记到内存文件（约每分钟几百字节，重启自动清空，不写 flash）。'));
++      return;
++    }
++    tblHost.appendChild(tbl([
++      ['ts', '时间'],
++      ['client_ip', '客户端', 1],
++      ['verb', '动作', (r) => bg(r.verb === 'query' ? 'info' : r.verb === 'reply' ? 'ok' : 'muted', r.verb || '--')],
++      ['qtype', '类型'],
++      ['domain', '域名', 1],
++      ['detail', '详情'],
++    ], entries, '暂无匹配的 DNS 查询记录'));
++    if (capacityReached) {
++      tblHost.appendChild(mt(`已显示最近 ${entries.length} 条（共 ${totalLines} 条匹配），可用过滤缩小范围。`));
++    }
++  }
++
++  async function load(withStats = true) {
++    if (loading) return;
++    loading = true;
++    try {
++      const qs = new URLSearchParams({ limit: '200' });
++      if (domainQ) qs.set('domain', domainQ);
++      if (clientQ) qs.set('client', clientQ);
++      const [cfg, list] = await Promise.all([
++        c.api.get(`${DNSQL}/config`).catch(() => null),
++        c.api.get(`${DNSQL}?${qs.toString()}`).catch(() => null),
++      ]);
++      if (cfg) {
++        enabled = Boolean(cfg.enabled);
++        fileBytes = Number(cfg.file_bytes || 0);
++        logFile = cfg.log_file || cfg.expected_file || logFile;
++      }
++      swCtl.checked = enabled;
++      sizeB.textContent = fmtBytes(fileBytes || 0);
++      if (list) {
++        entries = arr(list.entries);
++        totalLines = Number(list.total_lines || 0);
++        capacityReached = Boolean(list.capacity_reached);
++      } else {
++        entries = []; totalLines = 0; capacityReached = false;
++      }
++      if (withStats) stats = await c.api.get(`${DNSQL}/stats`).catch(() => null);
++      renderStats();
++      paintTable();
++      clearEl(noteHost);
++      noteHost.appendChild(mt(`日志文件 ${logFile}（内存临时文件，重启即清空；可在此一键开关或清空）。`));
++    } finally {
++      loading = false;
++    }
++  }
++
++  async function exportJson() {
++    if (!entries.length) { msg(c, '当前没有可导出的记录', 'info'); return; }
++    downloadBlob(`dns-querylog-${Date.now()}.json`, new Blob([JSON.stringify(entries, null, 2)], { type: 'application/json' }));
++    msg(c, `已导出 ${entries.length} 条记录`, 'ok');
++  }
++
++  async function toggleEnabled() {
++    if (!gW(c)) return;
++    const want = swCtl.checked;
++    swCtl.disabled = true;
++    try {
++      await post(c, `${DNSQL}/config`, { enabled: want }, { ok: want ? 'DNS 查询日志已开启' : 'DNS 查询日志已关闭' });
++      await load(true);
++    } catch (e) { swCtl.checked = !want; msg(c, `设置失败：${eTxt(e)}`, 'danger'); }
++    finally { swCtl.disabled = false; }
++  }
++
++  async function clearLog() {
++    if (!gW(c)) return;
++    if (typeof c.store?.openModal === 'function') {
++      c.store.openModal('清空 DNS 查询日志', el('div', 'stack',
++        al('warn', '确认清空', '将清空当前内存中的全部 DNS 查询记录，不可恢复（不影响广告过滤与解析功能）。')),
++        mf(c, h('button', { type: 'button', class: 'btn btn-danger', onClick: async () => {
++          c.store.closeModal();
++          try { await post(c, `${DNSQL}/clear`, {}, { ok: '查询日志已清空' }); await load(true); }
++          catch (e) { msg(c, `清空失败：${eTxt(e)}`, 'danger'); }
++        } }, '确认清空')));
++    } else {
++      try { await post(c, `${DNSQL}/clear`, {}, { ok: '查询日志已清空' }); await load(true); }
++      catch (e) { msg(c, `清空失败：${eTxt(e)}`, 'danger'); }
++    }
++  }
++
++  on(swCtl, 'change', () => { if (!isRep(c)) void toggleEnabled(); else swCtl.checked = enabled; });
++  on(domI, 'input', () => { vs.qlDomain = domI.value; domainQ = tr(domI.value); clearTimeout(createDnsQueryLog._t); createDnsQueryLog._t = setTimeout(() => void load(false), 350); });
++  on(cliI, 'input', () => { vs.qlClient = cliI.value; clientQ = tr(cliI.value); clearTimeout(createDnsQueryLog._c); createDnsQueryLog._c = setTimeout(() => void load(false), 350); });
++
++  self.appendChild(card('DNS 查询日志', sizeB, rw(refreshB, bt('导出 JSON', () => void exportJson()), clearB),
++    sw('记录 DNS 查询日志', '记录每个终端的 DNS 查询到内存（不写 flash，重启清空）', swCtl),
++    noteHost, statRow,
++    gr(fi('域名过滤', domI), fi('客户端过滤', cliI)),
++    tblHost));
++
++  void load(true);
++  self._sseBusy = () => false;
++  return self;
++}
++
+ // (LAN Gateway & Static Routes are now unified in renderDhcp's 3-tab hub above)
+ 
+ // ============================================================================
+diff --git a/package/zte/zte-rs/crates/ferro-apid/src/domains_ops/dns_querylog.rs b/package/zte/zte-rs/crates/ferro-apid/src/domains_ops/dns_querylog.rs
+new file mode 100644
+index 0000000..28281ca
+--- /dev/null
++++ b/package/zte/zte-rs/crates/ferro-apid/src/domains_ops/dns_querylog.rs
+@@ -0,0 +1,585 @@
++// SPDX-License-Identifier: GPL-2.0-only
++//! DNS query log viewer (patch 0039).
++//!
++//! Data source: dnsmasq `logqueries=1` lines written to
++//! `/tmp/dnsmasq-query.log` (RAM-only, wiped on reboot by design — FerroOS
++//! never persists runtime logs to flash).  Typical line:
++//!
++//! ```text
++//! Jan  1 21:48:36 dnsmasq[1]: 15 192.168.1.161/62009 query[A] pull-lls-e5.douyincdn.com from 192.168.1.161
++//! Jan  1 21:48:36 dnsmasq[1]: 25 127.0.0.1/38389 reply genshin.mihoyo.com.w.kunlunsl.com is NODATA-IPv6
++//! ```
++//!
++//! Endpoints (all session-authenticated by the server dispatcher):
++//! - `GET  /api/services/dns/querylog?limit=&client=&domain=`
++//! - `GET  /api/services/dns/querylog/stats`
++//! - `GET  /api/services/dns/querylog/config`
++//! - `POST /api/services/dns/querylog/config`   `{ "enabled": true|false }`
++//! - `POST /api/services/dns/querylog/clear`
++
++use std::collections::{HashMap, VecDeque};
++use std::fs::{self, File, OpenOptions};
++use std::io::{BufRead, BufReader};
++use std::path::{Path, PathBuf};
++
++use zte_sys::json::JsonWriter;
++
++use crate::domains_ops::shared::resolve_tx_target;
++use crate::http::{extract_json_string, HttpRequest, HttpResponse};
++use crate::infra::uci::parse_uci_file;
++use crate::live_hw::run_cmd_capture_timeout;
++use crate::snapshot::{resolve_in_sysroot, BoardCapabilities};
++
++/// Where dnsmasq writes its query log (uci `dhcp.@dnsmasq[0].logfacility`).
++pub const DNS_QUERYLOG_FILE: &str = "/tmp/dnsmasq-query.log";
++/// Refuse to stream/parse files larger than this; the UI can clear the file.
++const MAX_LOG_BYTES: u64 = 64 * 1024 * 1024;
++/// Hard cap on returned entries per request.
++const MAX_ENTRIES: usize = 1000;
++/// 24h window, seconds.
++const WINDOW_24H: u64 = 86400;
++
++/// One parsed dnsmasq log line.
++struct ParsedLine {
++    ts: String,     // "<Mon> <dd> <HH:MM:SS>" as-is (no year; file survives one boot only)
++    seq: u64,
++    client_ip: String,
++    port: String,
++    verb: String,   // query | reply | forwarded | cached
++    qtype: String,  // "", "A", "AAAA", "HTTPS", ...
++    domain: String,
++    suffix: String, // free text after the domain ("is 1.2.3.4", "to 192.168.1.88", "")
++}
++
++const MONTHS: [&str; 12] = [
++    "Jan", "Feb", "Mar", "Apr", "May", "Jun",
++    "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
++];
++
++/// Second-of-era anchor for the 24h window.  Months are approximated at 31
++/// days; the file only ever spans one boot, so the anchor is only used to
++/// answer "within the last 24h?" lossily-correct around midnight.
++fn ts_anchor(ts: &str) -> Option<u64> {
++    let mon_tok = ts.get(0..3)?;
++    let mon = MONTHS.iter().position(|m| *m == mon_tok)? as u64 + 1;
++    let day: u64 = ts.get(4..6)?.trim().parse().ok()?;
++    let hh: u64 = ts.get(7..9)?.parse().ok()?;
++    let mm: u64 = ts.get(10..12)?.parse().ok()?;
++    let ss: u64 = ts.get(13..15)?.parse().ok()?;
++    Some((mon * 31 + day) * 86400 + hh * 3600 + mm * 60 + ss)
++}
++
++/// Parse one dnsmasq log line into its fields, if it is a query/response row.
++fn parse_dnsmasq_line(line: &str) -> Option<ParsedLine> {
++    // "Jan  1 21:48:36 dnsmasq[1]: ..." — fixed 15-char timestamp prefix.
++    let ts = line.get(0..15)?.trim_end().to_string();
++    let pos = line.find("dnsmasq[")?;
++    let bracket = pos + line[pos..].find(']')?;
++    // Skip the `:` after `dnsmasq[N]` before reading the numeric sequence id.
++    let after = line.get(bracket + 1..)?.trim_start().strip_prefix(':')?.trim_start();
++
++    let mut it = after.split_whitespace();
++    let seq: u64 = it.next()?.parse().ok()?;
++    // Lines without a numeric seq (startup/config chatter) fall out here.
++    let src = it.next()?;
++    let (client_ip, port) = match src.split_once('/') {
++        Some((ip, p)) => (ip.to_string(), p.to_string()),
++        None => (src.to_string(), String::new()),
++    };
++    let verb_tok = it.next()?;
++    let (verb, qtype) = match verb_tok.split_once('[') {
++        Some((v, q)) => {
++            let q = q.strip_suffix(']').unwrap_or(q).to_string();
++            (v.to_string(), q)
++        }
++        None => (verb_tok.to_string(), String::new()),
++    };
++    if !matches!(verb.as_str(), "query" | "reply" | "forwarded" | "cached") {
++        return None;
++    }
++    let domain = it.next()?.to_string();
++    let suffix = it.collect::<Vec<_>>().join(" ");
++    Some(ParsedLine {
++        ts,
++        seq,
++        client_ip,
++        port,
++        verb,
++        qtype,
++        domain,
++        suffix,
++    })
++}
++
++fn open_log_guarded(path: &Path) -> Result<File, String> {
++    let meta = fs::metadata(path)
++        .map_err(|_| "dnsmasq 查询日志不可用（尚未开启查询日志或文件不存在）".to_string())?;
++    if meta.len() > MAX_LOG_BYTES {
++        return Err("查询日志已超过 64 MiB，请先点击「清空日志」再查看".to_string());
++    }
++    File::open(path).map_err(|e| format!("open log: {e}"))
++}
++
++fn log_path(sysroot: Option<&Path>) -> PathBuf {
++    resolve_in_sysroot(sysroot, DNS_QUERYLOG_FILE)
++}
++
++/// Stream the log (oldest-first) and keep the newest `limit` matching rows.
++fn collect_entries(
++    path: &Path,
++    filter: &dyn Fn(&ParsedLine) -> bool,
++    limit: usize,
++) -> Result<(u64, VecDeque<ParsedLine>), String> {
++    let file = open_log_guarded(path)?;
++    let mut kept: VecDeque<ParsedLine> = VecDeque::with_capacity(limit.max(1));
++    let mut matched: u64 = 0;
++    for line in BufReader::new(file).lines().map_while(Result::ok) {
++        if let Some(p) = parse_dnsmasq_line(&line) {
++            if filter(&p) {
++                matched += 1;
++                if limit > 0 && kept.len() == limit {
++                    kept.pop_front();
++                }
++                if limit > 0 {
++                    kept.push_back(p);
++                }
++            }
++        }
++    }
++    Ok((matched, kept))
++}
++
++/// GET /api/services/dns/querylog
++pub fn handle_dns_querylog_list(
++    req: &HttpRequest,
++    sysroot: Option<&Path>,
++    request_id: &str,
++) -> HttpResponse {
++    let limit = req
++        .query_param("limit")
++        .unwrap_or_else(|| "200".into())
++        .trim()
++        .parse::<usize>()
++        .unwrap_or(200)
++        .clamp(1, MAX_ENTRIES);
++    let client_f = req.query_param("client").unwrap_or_default().trim().to_lowercase();
++    let domain_f = req.query_param("domain").unwrap_or_default().trim().to_lowercase();
++
++    let (matched, kept) = match collect_entries(
++        &log_path(sysroot),
++        &|p: &ParsedLine| {
++            (client_f.is_empty() || p.client_ip.to_lowercase().contains(&client_f))
++                && (domain_f.is_empty() || p.domain.to_lowercase().contains(&domain_f))
++        },
++        limit,
++    ) {
++        Ok(v) => v,
++        Err(e) => return HttpResponse::error_json(404, "LOG_UNAVAILABLE", &e, request_id),
++    };
++    let capacity_reached = matched as usize > kept.len();
++
++    let mut w = JsonWriter::with_capacity(1024 + kept.len() * 80);
++    w.begin_obj();
++    w.kv_u64("total_lines", matched);
++    w.kv_bool("capacity_reached", capacity_reached);
++    w.key_arr("entries");
++    for p in kept.iter().rev() {
++        w.begin_obj();
++        w.kv_u64("seq", p.seq);
++        w.kv_str("ts", &p.ts);
++        w.kv_str("client_ip", &p.client_ip);
++        w.kv_str("port", &p.port);
++        w.kv_str("verb", &p.verb);
++        w.kv_str("qtype", &p.qtype);
++        w.kv_str("domain", &p.domain);
++        w.kv_str("detail", &p.suffix);
++        w.end_obj();
++    }
++    w.end_arr();
++    w.end_obj();
++    HttpResponse::json(200, w.into_string())
++}
++
++#[derive(Debug)]
++struct AggStats {
++    queries_total: u64,
++    last_24h_queries: u64,
++    a: u64,
++    aaaa: u64,
++    https: u64,
++    reply_total: u64,
++    cached_total: u64,
++    top_domains: Vec<(String, u64)>,
++    top_clients: Vec<(String, u64)>,
++}
++
++fn aggregate_log(path: &Path) -> Result<AggStats, String> {
++    let file = open_log_guarded(path)?;
++    let mut s = AggStats {
++        queries_total: 0,
++        last_24h_queries: 0,
++        a: 0,
++        aaaa: 0,
++        https: 0,
++        reply_total: 0,
++        cached_total: 0,
++        top_domains: Vec::new(),
++        top_clients: Vec::new(),
++    };
++    let mut dmap: HashMap<String, u64> = HashMap::new();
++    let mut cmap: HashMap<String, u64> = HashMap::new();
++    let mut anchors: Vec<u64> = Vec::new();
++
++    for line in BufReader::new(file).lines().map_while(Result::ok) {
++        let Some(p) = parse_dnsmasq_line(&line) else {
++            continue;
++        };
++        match p.verb.as_str() {
++            "query" => {
++                s.queries_total += 1;
++                match p.qtype.as_str() {
++                    "A" => s.a += 1,
++                    "AAAA" => s.aaaa += 1,
++                    "HTTPS" | "SVCB" => s.https += 1,
++                    _ => {}
++                }
++                *dmap.entry(p.domain).or_default() += 1;
++                *cmap.entry(p.client_ip.clone()).or_default() += 1;
++                anchors.push(ts_anchor(&p.ts).unwrap_or(0));
++            }
++            "reply" => s.reply_total += 1,
++            "cached" => s.cached_total += 1,
++            _ => {}
++        }
++    }
++    let last = anchors.iter().copied().max().unwrap_or(0);
++    if last > 0 {
++        s.last_24h_queries = anchors
++            .iter()
++            .filter(|a| last.saturating_sub(**a) <= WINDOW_24H)
++            .count() as u64;
++    }
++    let mut dvec: Vec<(String, u64)> = dmap.into_iter().collect();
++    dvec.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
++    let mut cvec: Vec<(String, u64)> = cmap.into_iter().collect();
++    cvec.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
++    s.top_domains = dvec;
++    s.top_clients = cvec;
++    Ok(s)
++}
++
++/// GET /api/services/dns/querylog/stats
++pub fn handle_dns_querylog_stats(
++    sysroot: Option<&Path>,
++    request_id: &str,
++) -> HttpResponse {
++    let stats = match aggregate_log(&log_path(sysroot)) {
++        Ok(s) => s,
++        Err(e) => return HttpResponse::error_json(404, "LOG_UNAVAILABLE", &e, request_id),
++    };
++    let mut w = JsonWriter::with_capacity(1024);
++    w.begin_obj();
++    w.kv_u64("queries_total", stats.queries_total);
++    w.kv_u64("last_24h_queries", stats.last_24h_queries);
++    w.kv_u64("a_queries", stats.a);
++    w.kv_u64("aaaa_queries", stats.aaaa);
++    w.kv_u64("https_queries", stats.https);
++    w.kv_u64("reply_total", stats.reply_total);
++    w.kv_u64("cached_total", stats.cached_total);
++    w.key_arr("top_domains");
++    for (d, n) in stats.top_domains.iter().take(20) {
++        w.begin_obj();
++        w.kv_str("domain", d);
++        w.kv_u64("count", *n);
++        w.end_obj();
++    }
++    w.end_arr();
++    w.key_arr("top_clients");
++    for (c, n) in stats.top_clients.iter().take(15) {
++        w.begin_obj();
++        w.kv_str("client_ip", c);
++        w.kv_u64("count", *n);
++        w.end_obj();
++    }
++    w.end_arr();
++    w.end_obj();
++    HttpResponse::json(200, w.into_string())
++}
++
++/// GET /api/services/dns/querylog/config
++pub fn handle_dns_querylog_config_get(
++    sysroot: Option<&Path>,
++    _board: &BoardCapabilities,
++) -> HttpResponse {
++    let uci = parse_uci_file(&resolve_in_sysroot(sysroot, "/etc/config/dhcp"));
++    let dnsmasq = uci.iter().find(|s| s.stype == "dnsmasq");
++    let enabled = dnsmasq.is_some_and(|d| d.opt_bool("logqueries", false));
++    let log_file = dnsmasq
++        .and_then(|d| d.opt("logfacility"))
++        .map(str::to_string)
++        .unwrap_or_default();
++    let (file_bytes, file_exists) = match fs::metadata(log_path(sysroot)) {
++        Ok(m) => (m.len(), true),
++        Err(_) => (0u64, false),
++    };
++
++    let mut w = JsonWriter::with_capacity(256);
++    w.begin_obj();
++    w.kv_bool("enabled", enabled);
++    w.kv_str("log_file", &log_file);
++    w.kv_str("expected_file", DNS_QUERYLOG_FILE);
++    w.kv_bool("file_exists", file_exists);
++    w.kv_u64("file_bytes", file_bytes);
++    w.kv_u64("max_bytes_ok", MAX_LOG_BYTES);
++    w.end_obj();
++    HttpResponse::json(200, w.into_string())
++}
++
++/// POST /api/services/dns/querylog/config  `{ "enabled": true|false }`
++pub fn handle_dns_querylog_config_post(
++    req: &HttpRequest,
++    tx_state_dir: &Path,
++    request_id: &str,
++) -> HttpResponse {
++    let target = resolve_tx_target(tx_state_dir);
++    if !target.is_live() {
++        return HttpResponse::error_json(
++            400,
++            "READONLY_MODE",
++            "查询日志开关仅在实时模式下可用",
++            request_id,
++        );
++    }
++    let body = std::str::from_utf8(&req.body).unwrap_or("");
++    let enabled = extract_json_string(body, "enabled")
++        .map(|s| matches!(s.as_str(), "1" | "true"))
++        .unwrap_or(false);
++
++    if enabled {
++        if let Ok(m) = fs::metadata(log_path(None)) {
++            if m.len() > MAX_LOG_BYTES {
++                return HttpResponse::error_json(
++                    413,
++                    "LOG_TOO_LARGE",
++                    "查询日志已超过 64 MiB，请先点击「清空日志」",
++                    request_id,
++                );
++            }
++        }
++    }
++
++    let val = if enabled { "1" } else { "0" };
++    let _ = run_cmd_capture_timeout(
++        "/sbin/uci",
++        &[
++            "set".into(),
++            "dhcp.@dnsmasq[0].logqueries".into(),
++            val.into(),
++        ],
++        3000,
++    );
++    if enabled {
++        let _ = run_cmd_capture_timeout(
++            "/sbin/uci",
++            &[
++                "set".into(),
++                "dhcp.@dnsmasq[0].logfacility".into(),
++                DNS_QUERYLOG_FILE.into(),
++            ],
++            3000,
++        );
++    }
++    let _ = run_cmd_capture_timeout("/sbin/uci", &["commit".into(), "dhcp".into()], 3000);
++    let _ = run_cmd_capture_timeout("/etc/init.d/dnsmasq", &["reload".into()], 8000);
++
++    // Verify the live effect.
++    let uci_now = parse_uci_file(Path::new("/etc/config/dhcp"));
++    let now_enabled = uci_now
++        .iter()
++        .find(|s| s.stype == "dnsmasq")
++        .is_some_and(|d| d.opt_bool("logqueries", false));
++    if enabled != now_enabled {
++        return HttpResponse::error_json(
++            500,
++            "APPLY_FAILED",
++            "uci 写入未生效，请稍后重试",
++            request_id,
++        );
++    }
++
++    let mut w = JsonWriter::with_capacity(128);
++    w.begin_obj();
++    w.kv_bool("enabled", now_enabled);
++    w.kv_str("log_file", DNS_QUERYLOG_FILE);
++    w.end_obj();
++    HttpResponse::json(200, w.into_string())
++}
++
++/// POST /api/services/dns/querylog/clear
++pub fn handle_dns_querylog_clear(tx_state_dir: &Path, request_id: &str) -> HttpResponse {
++    let target = resolve_tx_target(tx_state_dir);
++    if !target.is_live() {
++        return HttpResponse::error_json(
++            400,
++            "READONLY_MODE",
++            "清空日志仅在实时模式下可用",
++            request_id,
++        );
++    }
++    match OpenOptions::new()
++        .write(true)
++        .truncate(true)
++        .open(log_path(None))
++    {
++        Ok(_) => {
++            let mut w = JsonWriter::with_capacity(64);
++            w.begin_obj();
++            w.kv_u64("file_bytes", 0);
++            w.end_obj();
++            HttpResponse::json(200, w.into_string())
++        }
++        Err(e) => HttpResponse::error_json(
++            500,
++            "CLEAR_FAILED",
++            &format!("清空失败: {e}"),
++            request_id,
++        ),
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    const SAMPLE: &str = "\
++Jan  1 21:48:35 dnsmasq[1]: 15 192.168.1.161/62009 query[A] pull-lls-e5.douyincdn.com from 192.168.1.161
++Jan  1 21:48:35 dnsmasq[1]: 16 192.168.1.161/61578 query[AAAA] pull-base1.s.volcfcdndvs1.com from 192.168.1.161
++Jan  1 21:48:36 dnsmasq[1]: 24 127.0.0.1/38389 reply genshin.mihoyo.com.w.kunlunsl.com is 122.228.79.42
++Jan  1 21:48:36 dnsmasq[1]: 25 127.0.0.1/38389 reply genshin.mihoyo.com is <CNAME>
++Jan  1 21:48:36 dnsmasq[1]: 25 127.0.0.1/38389 reply genshin.mihoyo.com.w.kunlunsl.com is NODATA-IPv6
++Jan  1 21:48:37 dnsmasq[1]: 26 192.168.1.121/55123 query[HTTPS] www.baidu.com from 192.168.1.121
++Jan  1 21:48:37 dnsmasq[1]: 26 192.168.1.121/55123 forwarded www.baidu.com to 192.168.1.88
++Jan  1 21:48:37 dnsmasq[1]: 27 192.168.1.121/55124 cached www.qq.com is 1.2.3.4
++Jan  1 21:48:38 dnsmasq[1]: started, version 2.93 cachesize 150
++not a dnsmasq line at all
++";
++
++    fn sample_file(tag: &str) -> PathBuf {
++        let dir = std::env::temp_dir().join(format!("ferro-dnsql-{tag}-{}", std::process::id()));
++        let _ = fs::create_dir_all(&dir);
++        let p = dir.join("dnsmasq-query.log");
++        fs::write(&p, SAMPLE).unwrap();
++        p
++    }
++
++    #[test]
++    fn parser_extracts_client_qtype_domain_and_verbs() {
++        let rows: Vec<ParsedLine> = SAMPLE
++            .lines()
++            .filter_map(parse_dnsmasq_line)
++            .collect();
++        // 8 real rows: 3 query + 4 reply + 1 forwarded + 1 cached? -> count exactly:
++        // lines: query, query, reply, reply, reply, query, forwarded, cached = 8
++        assert_eq!(rows.len(), 8, "startup/noise lines must be skipped");
++        assert_eq!(rows[0].client_ip, "192.168.1.161");
++        assert_eq!(rows[0].qtype, "A");
++        assert_eq!(rows[0].domain, "pull-lls-e5.douyincdn.com");
++        assert_eq!(rows[0].verb, "query");
++        assert_eq!(rows[0].seq, 15);
++        assert_eq!(rows[0].suffix, "from 192.168.1.161");
++        assert_eq!(rows[5].qtype, "HTTPS");
++        assert_eq!(rows[6].verb, "forwarded");
++        assert_eq!(rows[7].verb, "cached");
++        assert_eq!(rows[7].domain, "www.qq.com");
++        assert_eq!(rows[2].suffix, "is 122.228.79.42");
++    }
++
++    #[test]
++    fn collect_entries_filters_and_keeps_newest() {
++        let p = sample_file("collect");
++        let (matched, kept) = collect_entries(&p, &|r| r.client_ip == "192.168.1.121", 2).unwrap();
++        assert_eq!(matched, 3, "3 rows from 192.168.1.121");
++        assert_eq!(kept.len(), 2, "limit=2 keeps the newest two");
++        assert_eq!(kept.front().unwrap().domain, "www.baidu.com");
++        assert_eq!(kept.back().unwrap().domain, "www.qq.com");
++
++        let (matched_all, kept_all) = collect_entries(&p, &|_| true, 100).unwrap();
++        assert_eq!(matched_all, 8);
++        assert_eq!(kept_all.len(), 8);
++
++        let (matched_dom, _) = collect_entries(&p, &|r| r.domain.contains("mihoyo"), 10).unwrap();
++        assert_eq!(matched_dom, 3);
++        let _ = fs::remove_dir_all(p.parent().unwrap());
++    }
++
++    #[test]
++    fn aggregate_counts_queries_types_and_top_lists() {
++        let p = sample_file("agg");
++        let s = aggregate_log(&p).unwrap();
++        assert_eq!(s.queries_total, 3);
++        assert_eq!(s.a, 1);
++        assert_eq!(s.aaaa, 1);
++        assert_eq!(s.https, 1);
++        assert_eq!(s.reply_total, 3);
++        assert_eq!(s.cached_total, 1);
++        assert_eq!(s.last_24h_queries, 3);
++        assert_eq!(s.top_clients[0].0, "192.168.1.161");
++        assert_eq!(s.top_clients[0].1, 2);
++        assert_eq!(s.top_domains.len(), 3);
++        let _ = fs::remove_dir_all(p.parent().unwrap());
++    }
++
++    #[test]
++    fn missing_file_is_reported_not_panicked() {
++        let p = std::env::temp_dir().join("ferro-dnsql-nonexistent/nope.log");
++        assert!(aggregate_log(&p).is_err());
++        assert!(collect_entries(&p, &|_| true, 10).is_err());
++    }
++
++    #[test]
++    fn oversized_file_is_refused() {
++        let dir = std::env::temp_dir().join(format!("ferro-dnsql-big-{}", std::process::id()));
++        let _ = fs::create_dir_all(&dir);
++        let p = dir.join("big.log");
++        let f = File::create(&p).unwrap();
++        // Sparse file: set_len to just above the cap.
++        f.set_len(MAX_LOG_BYTES + 1).unwrap();
++        let err = aggregate_log(&p).unwrap_err();
++        assert!(err.contains("64 MiB"), "unexpected error: {err}");
++        let _ = fs::remove_dir_all(&dir);
++    }
++
++
++    #[test]
++    fn handler_list_returns_filtered_json_from_sysroot() {
++        let dir = std::env::temp_dir().join(format!("ferro-dnsql-h-{}", std::process::id()));
++        let _ = fs::remove_dir_all(&dir);
++        fs::create_dir_all(dir.join("tmp")).unwrap();
++        fs::write(dir.join("tmp/dnsmasq-query.log"), SAMPLE).unwrap();
++        let mut req = crate::domains_ops::shared::make_post("/api/services/dns/querylog", "");
++        req.method = "GET".into();
++        req.query = "limit=5&client=192.168.1.121".into();
++        let resp = handle_dns_querylog_list(&req, Some(dir.as_path()), "t");
++        assert_eq!(resp.status, 200, "{}", String::from_utf8_lossy(&resp.body));
++        let body = String::from_utf8_lossy(&resp.body);
++        assert!(body.contains("\"total_lines\":3"), "{body}");
++        assert!(body.contains("www.baidu.com"), "{body}");
++        assert!(!body.contains("douyincdn"), "client filter must exclude other clients: {body}");
++        assert!(body.contains("\"capacity_reached\":false"), "{body}");
++
++        let req2 = { let mut r = req; r.query = "limit=2".into(); r };
++        let resp2 = handle_dns_querylog_list(&req2, Some(dir.as_path()), "t");
++        let body2 = String::from_utf8_lossy(&resp2.body);
++        assert!(body2.contains("\"capacity_reached\":true"), "{body2}");
++        let _ = fs::remove_dir_all(&dir);
++    }
++
++    #[test]
++    fn ts_anchor_is_monotonic_and_parses_dnsmasq_format() {
++        let a = ts_anchor("Jan  1 21:48:35").unwrap();
++        let b = ts_anchor("Jan  1 21:48:36").unwrap();
++        assert_eq!(b - a, 1);
++        assert!(ts_anchor("garbage").is_none());
++        assert!(ts_anchor("Jan  1 21:48").is_none());
++    }
++}
+diff --git a/package/zte/zte-rs/crates/ferro-apid/src/domains_ops/mod.rs b/package/zte/zte-rs/crates/ferro-apid/src/domains_ops/mod.rs
+index 070369d..0047b08 100644
+--- a/package/zte/zte-rs/crates/ferro-apid/src/domains_ops/mod.rs
++++ b/package/zte/zte-rs/crates/ferro-apid/src/domains_ops/mod.rs
+@@ -17,6 +17,7 @@ mod lab;
+ pub(crate) mod npu;
+ mod security;
+ mod services;
++mod dns_querylog;
+ pub(crate) mod shared;
+ mod system;
+ 
+@@ -34,6 +35,11 @@ pub use security::{
+     handle_security_wireguard_get, handle_security_wireguard_post, handle_upnp_get,
+     handle_upnp_post, session_ref_from_id,
+ };
++pub use dns_querylog::{
++    handle_dns_querylog_clear, handle_dns_querylog_config_get,
++    handle_dns_querylog_config_post, handle_dns_querylog_list,
++    handle_dns_querylog_stats,
++};
+ pub use services::{
+     handle_services_ddns_get, handle_services_ddns_post, handle_services_dhcp_get,
+     handle_services_dhcp_post, handle_services_dns_get, handle_services_dns_post,
+diff --git a/package/zte/zte-rs/crates/ferro-apid/src/server.rs b/package/zte/zte-rs/crates/ferro-apid/src/server.rs
+index 6e30037..ef21bc0 100644
+--- a/package/zte/zte-rs/crates/ferro-apid/src/server.rs
++++ b/package/zte/zte-rs/crates/ferro-apid/src/server.rs
+@@ -59,7 +59,9 @@ use crate::domains_ops::{
+     handle_security_nat_get, handle_security_nat_post, handle_security_nftables,
+     handle_security_pd0_reclaim, handle_security_rules_get, handle_security_rules_mut,
+     handle_security_session_revoke, handle_security_sessions_get, handle_services_ddns_get,
+-    handle_services_ddns_post, handle_services_dhcp_get, handle_services_dhcp_post,
++    handle_dns_querylog_clear, handle_dns_querylog_config_get, handle_dns_querylog_config_post,
++    handle_dns_querylog_list, handle_dns_querylog_stats, handle_services_ddns_post,
++    handle_services_dhcp_get, handle_services_dhcp_post,
+     handle_services_dns_get, handle_services_dns_post, handle_services_files, handle_services_lan,
+     handle_services_netports, handle_services_routes_get, handle_services_routes_post,
+     handle_services_tools_get, handle_services_tools_run, handle_system_backup_status,
+@@ -3240,6 +3242,21 @@ fn dispatch_rest(
+         ("POST", "/api/services/dns") => {
+             handle_services_dns_post(req, &shared.tx_state_dir, &board, req_id)
+         }
++        ("GET", "/api/services/dns/querylog") => {
++            handle_dns_querylog_list(req, sysroot, req_id)
++        }
++        ("GET", "/api/services/dns/querylog/stats") => {
++            handle_dns_querylog_stats(sysroot, req_id)
++        }
++        ("GET", "/api/services/dns/querylog/config") => {
++            handle_dns_querylog_config_get(sysroot, &board)
++        }
++        ("POST", "/api/services/dns/querylog/config") => {
++            handle_dns_querylog_config_post(req, &shared.tx_state_dir, req_id)
++        }
++        ("POST", "/api/services/dns/querylog/clear") => {
++            handle_dns_querylog_clear(&shared.tx_state_dir, req_id)
++        }
+         ("GET", "/api/services/routes") => {
+             handle_services_routes_get(sysroot, &shared.tx_state_dir, &board)
+         }
