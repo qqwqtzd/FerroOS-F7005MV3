@@ -1,0 +1,40 @@
+From ad0db5b611c78e56e7db36cf95e97434a600faa1 Mon Sep 17 00:00:00 2001
+From: qqwqtzd <4132061+qqwqtzd@users.noreply.github.com>
+Date: Fri, 1 Jan 2027 11:22:34 +0800
+Subject: [PATCH 32/33] fix(migrate,ops): preserve configs across upgrade,
+ port_mount on upgrade, F7005 ksmbd reload
+
+---
+ package/zte/zte-rs/crates/ferro-migrate/src/steps.rs  | 2 +-
+ package/zte/zte-rs/crates/ferro-ops/src/blockmount.rs | 2 ++
+ 2 files changed, 3 insertions(+), 1 deletion(-)
+
+diff --git a/package/zte/zte-rs/crates/ferro-migrate/src/steps.rs b/package/zte/zte-rs/crates/ferro-migrate/src/steps.rs
+index 3bed7460..9cf3efa6 100644
+--- a/package/zte/zte-rs/crates/ferro-migrate/src/steps.rs
++++ b/package/zte/zte-rs/crates/ferro-migrate/src/steps.rs
+@@ -167,7 +167,7 @@ pub fn step_s04_system_base_defaults(env: &Env, is_upgrade: bool) -> Result<(),
+     {
+         let _ = run_quiet("/usr/libexec/blockmount.sh", &["detect"]);
+     }
+-    if !is_upgrade && env.exists("/etc/config/fstab") {
++    if env.exists("/etc/config/fstab") {
+         if let Ok(mut fstab) = env.load_uci("fstab") {
+             if fstab.resolve_section("@global[0]").is_some()
+                 && fstab
+diff --git a/package/zte/zte-rs/crates/ferro-ops/src/blockmount.rs b/package/zte/zte-rs/crates/ferro-ops/src/blockmount.rs
+index 8c02051b..eb965fe0 100644
+--- a/package/zte/zte-rs/crates/ferro-ops/src/blockmount.rs
++++ b/package/zte/zte-rs/crates/ferro-ops/src/blockmount.rs
+@@ -25,6 +25,8 @@ const G100_BOARDS: &[&str] = &[
+     "zte,zxen-g100s-17n3",
+     "zte,g100p-17n3-256m",
+     "zte,g100p-17n6",
++    "zte,f7005mv3",
++    "zte,zxhn-f7005mv3",
+ ];
+ 
+ #[derive(Debug, Clone, PartialEq, Eq)]
+-- 
+2.50.1 (Apple Git-155)
+

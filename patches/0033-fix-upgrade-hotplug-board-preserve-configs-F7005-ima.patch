@@ -1,0 +1,277 @@
+From 417d6c1e635bf9151e9b54f8be2636074cf736f5 Mon Sep 17 00:00:00 2001
+From: qqwqtzd <4132061+qqwqtzd@users.noreply.github.com>
+Date: Fri, 1 Jan 2027 11:22:34 +0800
+Subject: [PATCH 33/33] fix(upgrade,hotplug,board): preserve configs, F7005
+ image precheck, LED/NTP/iface/ksmbd fixes
+
+---
+ configs/ferroos-f7005mv3.defconfig            |  2 +-
+ .../etc/hotplug.d/iface/98-ferro-pkg-restore  |  2 +-
+ .../etc/hotplug.d/ntp/98-ferro-pkg-restore    |  2 +-
+ .../zte/zte-pon-tools/files/zte-pon-mac.init  |  2 +-
+ package/zte/zte-pon-tools/files/zte-pond.init | 14 +++--
+ .../zte/base-files/lib/upgrade/platform.sh    | 59 ++++++++++++++++++-
+ .../base-files/etc/board.d/05_compat-version  |  6 +-
+ .../etc/hotplug.d/net/20-zte-led-netdev       |  1 -
+ .../base-files/lib/functions/zwrt-ksmbd.sh    |  2 +-
+ .../lib/preinit/01_zte_preinit.conf           |  2 +-
+ .../base-files/lib/upgrade/keep.d/ferroos     |  8 +++
+ 11 files changed, 86 insertions(+), 14 deletions(-)
+
+diff --git a/configs/ferroos-f7005mv3.defconfig b/configs/ferroos-f7005mv3.defconfig
+index 5c764b09..89c4a895 100644
+--- a/configs/ferroos-f7005mv3.defconfig
++++ b/configs/ferroos-f7005mv3.defconfig
+@@ -263,7 +263,7 @@ CONFIG_PACKAGE_kmod-fs-exfat=y
+ # CONFIG_PACKAGE_parted is not set
+ # CONFIG_PACKAGE_ntfs3-mount is not set
+ # CONFIG_PACKAGE_cifsmount is not set
+-# CONFIG_PACKAGE_exfat-mkfs is not set
++CONFIG_PACKAGE_exfat-mkfs=y
+ # CONFIG_PACKAGE_kmod-sound-core is not set
+ # CONFIG_PACKAGE_kmod-dahdi is not set
+ 
+diff --git a/package/zte/zte-core/files/etc/hotplug.d/iface/98-ferro-pkg-restore b/package/zte/zte-core/files/etc/hotplug.d/iface/98-ferro-pkg-restore
+index 622d86d8..f130bbfe 100644
+--- a/package/zte/zte-core/files/etc/hotplug.d/iface/98-ferro-pkg-restore
++++ b/package/zte/zte-core/files/etc/hotplug.d/iface/98-ferro-pkg-restore
+@@ -4,7 +4,7 @@
+ # Wake ferro-pkg-restore when a non-loopback/non-LAN interface comes up if
+ # package restoration is still pending (never blocks netifd).
+ 
+-[ "${ACTION:-}" = "ifup" ] || exit 0
++case "${ACTION:-}" in ifup|ifupdate) ;; *) exit 0 ;; esac
+ 
+ case "${INTERFACE:-}" in
+ 	""|loopback|lo|lan|lan[0-9]*|lan_*|br-lan|zx201*|fttr*|mini*|zte_iptv*|xfrm*) exit 0 ;;
+diff --git a/package/zte/zte-core/files/etc/hotplug.d/ntp/98-ferro-pkg-restore b/package/zte/zte-core/files/etc/hotplug.d/ntp/98-ferro-pkg-restore
+index 990f0beb..a46bb353 100644
+--- a/package/zte/zte-core/files/etc/hotplug.d/ntp/98-ferro-pkg-restore
++++ b/package/zte/zte-core/files/etc/hotplug.d/ntp/98-ferro-pkg-restore
+@@ -4,7 +4,7 @@
+ # Wake ferro-pkg-restore once NTP achieves stratum lock if restoration was
+ # deferred due to invalid wall-clock / TLS certificate validity errors.
+ 
+-[ "${ACTION:-}" = "stratum" ] || exit 0
++case "${ACTION:-}" in stratum|step) ;; *) exit 0 ;; esac
+ 
+ [ -x /usr/sbin/ferro-pkg-restore ] || exit 0
+ 
+diff --git a/package/zte/zte-pon-tools/files/zte-pon-mac.init b/package/zte/zte-pon-tools/files/zte-pon-mac.init
+index 132d1e23..816eb7fc 100755
+--- a/package/zte/zte-pon-tools/files/zte-pon-mac.init
++++ b/package/zte/zte-pon-tools/files/zte-pon-mac.init
+@@ -13,7 +13,7 @@ start() {
+ 	if out="$(/usr/sbin/zte-ponctl apply-mac --sync-board 2>&1)"; then
+ 		[ -n "$out" ] && logger -t zte-pon-mac "Applied port addresses"
+ 	else
+-		logger -t zte-pon-mac -p daemon.warn "Unable to apply port addresses"
++		logger -t zte-pon-mac -p daemon.warn "Unable to apply port addresses: $out"
+ 	fi
+ 	return 0
+ }
+diff --git a/package/zte/zte-pon-tools/files/zte-pond.init b/package/zte/zte-pon-tools/files/zte-pond.init
+index 6077dd1c..c60b69d3 100755
+--- a/package/zte/zte-pon-tools/files/zte-pond.init
++++ b/package/zte/zte-pon-tools/files/zte-pond.init
+@@ -9,10 +9,13 @@ PROG=/usr/sbin/zte-pond
+ 
+ start_service() {
+ 	if [ "${ZTE_PON_ALREADY_APPLIED:-0}" != "1" ] && [ -x /usr/sbin/zte-pon-mgr ]; then
+-		local rc=0
+-		/usr/sbin/zte-pon-mgr prepare-start >/dev/null 2>&1 || rc=$?
++		local rc=0 out=""
++		out="$(/usr/sbin/zte-pon-mgr prepare-start 2>&1)" || rc=$?
+ 		[ "$rc" -eq 2 ] && return 0
+-		[ "$rc" -eq 0 ] || return "$rc"
++		if [ "$rc" -ne 0 ]; then
++			logger -t zte-pond -p daemon.err "prepare-start failed rc=$rc: $out"
++			return "$rc"
++		fi
+ 	fi
+ 
+ 	mkdir -p /var/run
+@@ -27,6 +30,9 @@ start_service() {
+ reload_service() {
+ 	if [ -x /usr/sbin/zte-pon-mgr ]; then
+ 		/usr/sbin/zte-pon-mgr apply >/dev/null 2>&1
++		if ! pidof zte-pond >/dev/null 2>&1; then
++			start
++		fi
+ 	else
+ 		restart
+ 	fi
+@@ -34,7 +40,7 @@ reload_service() {
+ 
+ service_triggers() {
+ 	if [ -x /usr/sbin/zte-pon-mgr ]; then
+-		procd_add_config_trigger "config.change" "pon" /usr/sbin/zte-pon-mgr apply
++		procd_add_config_trigger "config.change" "pon" /etc/init.d/zte-pond reload
+ 	else
+ 		procd_add_reload_trigger "pon"
+ 	fi
+diff --git a/target/linux/zte/base-files/lib/upgrade/platform.sh b/target/linux/zte/base-files/lib/upgrade/platform.sh
+index a783d84e..3216b7ec 100644
+--- a/target/linux/zte/base-files/lib/upgrade/platform.sh
++++ b/target/linux/zte/base-files/lib/upgrade/platform.sh
+@@ -1146,8 +1146,8 @@ platform_check_image() {
+ 				fi
+ 				case "$(zte_board_name)" in
+ 					zte,f7005mv3|zte,zxhn-f7005mv3)
+-						if ! zte_f7005_check_board_control "$1"; then
+-							v "image board/CONTROL does not match zte,f7005mv3; refusing cross-board flash"
++						if ! zte_f7005_check_image "$1"; then
++							v "image board/CONTROL/payload check failed for zte,f7005mv3; refusing flash"
+ 							return 74
+ 						fi
+ 						;;
+@@ -1228,6 +1228,61 @@ zte_f7005_check_board_control() {
+ 	return 0
+ }
+ 
++zte_f7005_check_image() {
++	local img="$1" cmd board_dir ktmp kmagic rmagic ksz rsz kmtd umtd
++	local upart_sz peb_sz ws total_peb leb_sz bad_rsvd max_bytes
++
++	cmd="$(identify_if_gzip "$img")cat"
++	board_dir="$($cmd < "$img" | tar tf - 2>/dev/null | grep -m 1 '^sysupgrade-.*/$')"
++	board_dir="${board_dir%/}"
++	[ "$board_dir" = "sysupgrade-zte_f7005mv3" ] || return 1
++	zte_f7005_check_board_control "$img" || return 1
++	nand_verify_tar_file "$img" "$cmd" || return 1
++
++	ktmp="/tmp/f7005-check-kernel.fit"
++	rm -f "$ktmp"
++	if ! $cmd < "$img" | tar xOf - "$board_dir/kernel" > "$ktmp" 2>/dev/null || [ ! -s "$ktmp" ]; then
++		rm -f "$ktmp"
++		return 1
++	fi
++	kmagic="$(dd if="$ktmp" bs=4 count=1 2>/dev/null | hexdump -v -n 4 -e '1/1 "%02x"')"
++	ksz="$(wc -c < "$ktmp" 2>/dev/null)"
++	rm -f "$ktmp"
++	[ "$kmagic" = "d00dfeed" ] && [ -n "$ksz" ] && [ "$((ksz))" -ge 4096 ] || return 1
++
++	kmtd="$(find_mtd_index kernel)"
++	umtd="$(find_mtd_index ubi)"
++	[ -n "$kmtd" ] && [ -n "$umtd" ] || return 1
++	if [ -r "/sys/class/mtd/mtd${kmtd}/size" ]; then
++		upart_sz="$(cat "/sys/class/mtd/mtd${kmtd}/size" 2>/dev/null)"
++		if [ -n "$upart_sz" ] && [ "$((ksz))" -gt "$((upart_sz))" ]; then
++			return 1
++		fi
++	fi
++
++	rmagic="$($cmd < "$img" | tar xOf - "$board_dir/root" 2>/dev/null | dd bs=4 count=1 2>/dev/null | hexdump -v -n 4 -e '1/1 "%02x"')"
++	[ "$rmagic" = "68737173" ] || [ "$rmagic" = "55424923" ] || return 1
++	rsz="$($cmd < "$img" | tar xOf - "$board_dir/root" 2>/dev/null | wc -c)"
++	[ -n "$rsz" ] && [ "$((rsz))" -ge 4096 ] || return 1
++
++	if [ -r "/sys/class/mtd/mtd${umtd}/size" ] && [ -r "/sys/class/mtd/mtd${umtd}/erasesize" ]; then
++		upart_sz="$(cat "/sys/class/mtd/mtd${umtd}/size" 2>/dev/null)"
++		peb_sz="$(cat "/sys/class/mtd/mtd${umtd}/erasesize" 2>/dev/null)"
++		ws="$(cat "/sys/class/mtd/mtd${umtd}/writesize" 2>/dev/null || echo 2048)"
++		if [ -n "$upart_sz" ] && [ -n "$peb_sz" ] && [ "$((peb_sz))" -gt 0 ]; then
++			total_peb=$(( upart_sz / peb_sz ))
++			leb_sz=$(( peb_sz - 2 * ws ))
++			bad_rsvd=$(( (total_peb / 1024) * 20 ))
++			[ "$bad_rsvd" -ge 40 ] || bad_rsvd=40
++			max_bytes=$(( (total_peb - 4 - bad_rsvd - 1) * leb_sz ))
++			if [ "$max_bytes" -le 0 ] || [ "$((rsz))" -gt "$max_bytes" ]; then
++				return 1
++			fi
++		fi
++	fi
++	return 0
++}
++
+ zte_f7005_do_upgrade() {
+ 	local img="$1" kmtd umtd cmd board_dir kmagic rmagic ksz rsz kpart_sz upart_sz
+ 	local kdev udev ktmp="/tmp/f7005-kernel.fit" ubidev rvol
+diff --git a/target/linux/zte/zx279133/base-files/etc/board.d/05_compat-version b/target/linux/zte/zx279133/base-files/etc/board.d/05_compat-version
+index 695a4494..e8ab0b85 100755
+--- a/target/linux/zte/zx279133/base-files/etc/board.d/05_compat-version
++++ b/target/linux/zte/zx279133/base-files/etc/board.d/05_compat-version
+@@ -14,7 +14,7 @@
+ detect_g100_compat_version() {
+ 	local board="$1"
+ 	local mtd_file="${2:-/proc/mtd}"
+-	local has_ubi_1c00=0 has_rescue_0100=0 has_any_ubi=0
++	local has_ubi_1c00=0 has_ubi_0e90=0 has_rescue_0100=0 has_any_ubi=0
+ 	local dev size erase name
+ 
+ 	if [ -r "$mtd_file" ]; then
+@@ -28,6 +28,7 @@ detect_g100_compat_version() {
+ 				has_any_ubi=1
+ 				case "$size" in
+ 				1[cC]000000) has_ubi_1c00=1 ;;
++				0[eE]900000) has_ubi_0e90=1 ;;
+ 				esac
+ 				;;
+ 			'"rescue"')
+@@ -54,6 +55,9 @@ detect_g100_compat_version() {
+ 			printf '1.0'
+ 		fi
+ 		;;
++	zte,f7005mv3|zte,zxhn-f7005mv3)
++		[ "$has_ubi_0e90" = 1 ] && printf '1.0'
++		;;
+ 	esac
+ }
+ 
+diff --git a/target/linux/zte/zx279133/base-files/etc/hotplug.d/net/20-zte-led-netdev b/target/linux/zte/zx279133/base-files/etc/hotplug.d/net/20-zte-led-netdev
+index cefe4579..2eea22f9 100755
+--- a/target/linux/zte/zx279133/base-files/etc/hotplug.d/net/20-zte-led-netdev
++++ b/target/linux/zte/zx279133/base-files/etc/hotplug.d/net/20-zte-led-netdev
+@@ -11,7 +11,6 @@ case "${INTERFACE:-}" in
+ 	lan[0-9]*|wan|wan[0-9]*|eth[0-9]*|pon|pon[0-9]*|fttr[0-9]*|sfp*) ;;
+ 	*) exit 0 ;;
+ esac
+-[ -s /var/run/led.state ] || exit 0
+ [ -x /etc/init.d/led ] || exit 0
+ 
+ . /lib/functions.sh
+diff --git a/target/linux/zte/zx279133/base-files/lib/functions/zwrt-ksmbd.sh b/target/linux/zte/zx279133/base-files/lib/functions/zwrt-ksmbd.sh
+index 55e704fc..1af0ba84 100644
+--- a/target/linux/zte/zx279133/base-files/lib/functions/zwrt-ksmbd.sh
++++ b/target/linux/zte/zx279133/base-files/lib/functions/zwrt-ksmbd.sh
+@@ -5,7 +5,7 @@ zwrt_ksmbd_board() {
+ 	local board
+ 	read -r board </tmp/sysinfo/board_name || return 1
+ 	case "$board" in
+-		zte,g100s-17n3|zte,zxen-g100s-17n3|zte,g100p-17n3-256m|zte,g100p-17n6) return 0 ;;
++		zte,g100s-17n3|zte,zxen-g100s-17n3|zte,g100p-17n3-256m|zte,g100p-17n6|zte,f7005mv3|zte,zxhn-f7005mv3) return 0 ;;
+ 	esac
+ 	return 1
+ }
+diff --git a/target/linux/zte/zx279133/base-files/lib/preinit/01_zte_preinit.conf b/target/linux/zte/zx279133/base-files/lib/preinit/01_zte_preinit.conf
+index b4466f66..7ef0e73b 100644
+--- a/target/linux/zte/zx279133/base-files/lib/preinit/01_zte_preinit.conf
++++ b/target/linux/zte/zx279133/base-files/lib/preinit/01_zte_preinit.conf
+@@ -4,7 +4,7 @@
+ # C45 handshake stall) while preserving 1s physical reset button / UART 'f'
+ # failsafe entry (which brings up lan1 on demand via preinit_failsafe_ip).
+ case "$(tr '\0' '\n' < /proc/device-tree/compatible 2>/dev/null | head -n1)" in
+-zte,g100*|zte,zxen-g100*)
++zte,g100*|zte,zxen-g100*|zte,f7005mv3|zte,zxhn-f7005mv3)
+ 	pi_preinit_no_failsafe_netmsg="y"
+ 	fs_failsafe_wait_timeout=1
+ 	;;
+diff --git a/target/linux/zte/zx279133/base-files/lib/upgrade/keep.d/ferroos b/target/linux/zte/zx279133/base-files/lib/upgrade/keep.d/ferroos
+index 845a07aa..7d030883 100644
+--- a/target/linux/zte/zx279133/base-files/lib/upgrade/keep.d/ferroos
++++ b/target/linux/zte/zx279133/base-files/lib/upgrade/keep.d/ferroos
+@@ -46,3 +46,11 @@
+ /etc/adguardhome/AdGuardHome.yaml
+ /etc/mosdns/config.yaml
+ /etc/alist/config.json
++/etc/config/fstab
++/etc/config/ferro
++/etc/config/ferro_iface_limits
++/etc/config/ferro_sec_guard
++/etc/config/ferro_uplink
++/etc/config/ferro_power_save
++/etc/config/ferro_pon_guard
++/etc/config/ferro_behavior_filter
+-- 
+2.50.1 (Apple Git-155)
+
