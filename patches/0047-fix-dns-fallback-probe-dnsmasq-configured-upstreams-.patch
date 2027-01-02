@@ -1,0 +1,428 @@
+From df5f39b615aa1f585ee48f1b42b19ed2ad3bfe60 Mon Sep 17 00:00:00 2001
+From: qqwqtzd <4132061+qqwqtzd@users.noreply.github.com>
+Date: Sat, 2 Jan 2027 18:27:35 +0800
+Subject: [PATCH 47/47] fix(dns-fallback): probe dnsmasq-configured upstreams
+ instead of hardcoded ADH
+
+The watchdog should follow whatever upstream DNS dnsmasq is configured to
+use, and naturally fall back to ISP DNS when nothing is configured.
+
+- discover configured upstreams from UCI dhcp.@dnsmasq[*].server plain
+  entries (IP or IP#port, IPv6 brackets, @source stripped, /domain/ scoped
+  entries ignored); if no plain server exists and noresolv != 1, use the
+  resolvfile nameservers as the effective upstreams
+- healthy when ANY configured upstream answers a real UDP DNS A query
+- all configured upstreams failing -> 2 consecutive failures enable WAN DNS
+  fallback; any recovery -> 2 successes clear it again
+- no configured upstream at all -> enable WAN DNS fallback immediately
+- status/probe report upstreams and upstream_ok
+
+Verified: cargo test --offline -p ferro-ops (38 passed), cargo check --workspace.
+---
+ .../files/etc/init.d/ferro-dns-fallback       |  10 +-
+ .../crates/ferro-ops/src/dns_fallback.rs      | 306 ++++++++++++++++--
+ 2 files changed, 284 insertions(+), 32 deletions(-)
+
+diff --git a/package/zte/zte-core/files/etc/init.d/ferro-dns-fallback b/package/zte/zte-core/files/etc/init.d/ferro-dns-fallback
+index 010998ae..4817d582 100755
+--- a/package/zte/zte-core/files/etc/init.d/ferro-dns-fallback
++++ b/package/zte/zte-core/files/etc/init.d/ferro-dns-fallback
+@@ -1,10 +1,10 @@
+ #!/bin/sh /etc/rc.common
+ # SPDX-License-Identifier: GPL-2.0-only
+-# Keep dnsmasq's upstream healthy: while the configured primary resolver
+-# (AdGuard Home on 127.0.0.1:5353) answers, the --servers-file stays empty of
+-# server= entries (no ISP DNS).  When the primary stops answering, WAN-provided
+-# nameservers are written to the servers-file and dnsmasq is reloaded; once the
+-# primary recovers the fallback list is cleared again.
++# Keep dnsmasq's upstream healthy: while any dnsmasq-configured upstream DNS
++# answers, the --servers-file stays empty of server= entries (no ISP DNS).
++# When none of the configured upstreams answer (or none are configured),
++# WAN-provided nameservers are written to the servers-file and dnsmasq is
++# reloaded; once a configured upstream recovers the fallback list is cleared.
+ 
+ START=18
+ USE_PROCD=1
+diff --git a/package/zte/zte-rs/crates/ferro-ops/src/dns_fallback.rs b/package/zte/zte-rs/crates/ferro-ops/src/dns_fallback.rs
+index b0e82784..e9e936fb 100755
+--- a/package/zte/zte-rs/crates/ferro-ops/src/dns_fallback.rs
++++ b/package/zte/zte-rs/crates/ferro-ops/src/dns_fallback.rs
+@@ -1,15 +1,21 @@
+ // SPDX-License-Identifier: GPL-2.0-only
+-//! Keep dnsmasq's upstream set healthy when the configured primary resolver
+-//! (AdGuard Home on 127.0.0.1:5353) is unavailable (`ferro-ops dns-fallback`).
++//! Keep dnsmasq's upstream set healthy (`ferro-ops dns-fallback`).
+ //!
+-//! - Primary answers: the `--servers-file` contains no `server=` entries, so
+-//!   dnsmasq resolves exclusively through the primary (no ISP DNS leak).
+-//! - Primary fails: WAN-provided nameservers (from `/tmp/resolv.conf.ppp`,
++//! The watchdog discovers the upstream server(s) that dnsmasq is actually
++//! configured to use (UCI `dhcp.@dnsmasq[*].server` plain entries, or the
++//! `resolvfile` nameservers when `noresolv` is unset) and probes them with a
++//! real UDP DNS A query.
++//!
++//! - Any configured upstream answers: the `--servers-file` contains no
++//!   `server=` entries, so dnsmasq resolves exclusively through the configured
++//!   upstream(s) (no ISP DNS leak).
++//! - None of the configured upstreams answer (or none are configured): the
++//!   WAN-provided nameservers (from `/tmp/resolv.conf.ppp`,
+ //!   `/tmp/resolv.conf.d/resolv.conf.auto`, `/tmp/resolv.conf.auto`) are
+ //!   written **in place** (same inode: dnsmasq's jail bind-mounts this file)
+ //!   to `/tmp/ferro-dns-upstreams.servers` and dnsmasq is told to re-read it
+ //!   via `/etc/init.d/dnsmasq reload` (SIGHUP when config is unchanged).
+-//! - Primary recovers: the fallback entries are cleared again.
++//! - Configured upstream(s) recover: the fallback entries are cleared again.
+ //!
+ //! Two consecutive probe results are required before switching state, so a
+ //! short ADH restart at boot or a single lost UDP packet does not flap the
+@@ -22,13 +28,14 @@ use std::path::{Path, PathBuf};
+ use std::process::{Command, Stdio};
+ use std::time::{Duration, SystemTime, UNIX_EPOCH};
+ 
++use ferro_common::uci::UciPackage;
+ use zte_sys::json::JsonWriter;
+ 
+ use crate::resolve_root;
+ 
+ pub const DEFAULT_SERVER_FILE: &str = "/tmp/ferro-dns-upstreams.servers";
+-pub const PRIMARY_ADDR: &str = "127.0.0.1";
+-pub const PRIMARY_PORT: u16 = 5353;
++pub const DHCP_UCI: &str = "/etc/config/dhcp";
++pub const DEFAULT_RESOLVFILE: &str = "/tmp/resolv.conf.d/resolv.conf.auto";
+ pub const DEFAULT_PROBE_HOST: &str = "www.baidu.com";
+ pub const DEFAULT_POLL_MS: u64 = 3_000;
+ pub const DEFAULT_TIMEOUT_MS: u64 = 1_500;
+@@ -101,6 +108,132 @@ pub fn wan_dns_servers(root: &Path) -> Vec<IpAddr> {
+     out
+ }
+ 
++/// Parse one dnsmasq `server=` value into `(ip, port)` for a plain
++/// (non-domain-specific) upstream entry.  Returns `None` for `/domain/...`
++/// scoped entries, hostnames, or values without an address.
++pub fn parse_dnsmasq_server_spec(spec: &str) -> Option<(IpAddr, u16)> {
++    let spec = spec.trim();
++    if spec.is_empty() || spec.starts_with('/') {
++        return None;
++    }
++    // Drop optional `@source-interface` / `@source-ip` suffix.
++    let spec = spec.split('@').next().unwrap_or(spec);
++    let (addr_part, port) = match spec.rsplit_once('#') {
++        Some((addr, port)) => {
++            let port = port.trim().parse::<u16>().ok()?;
++            (addr, port)
++        }
++        None => (spec, 53u16),
++    };
++    let addr_part = addr_part.trim();
++    let addr_part = addr_part
++        .strip_prefix('[')
++        .and_then(|s| s.strip_suffix(']'))
++        .unwrap_or(addr_part);
++    let ip = addr_part.parse::<IpAddr>().ok()?;
++    if !usable_wan_dns(ip) && !ip.is_loopback() {
++        return None;
++    }
++    Some((ip, port))
++}
++
++/// Upstream servers that dnsmasq is configured to use.
++///
++/// Reads enabled `config dnsmasq` sections from `/etc/config/dhcp`: plain
++/// `list server` / `option server` entries first; if none exist and
++/// `noresolv` is not enabled, the `resolvfile` nameservers (WAN DNS) are the
++/// effective upstreams.  Our own `--servers-file` fallback list is never
++/// included, so the probe cannot self-sustain once fallback is active.
++pub fn configured_upstreams(root: &Path) -> Vec<(IpAddr, u16)> {
++    fn push_unique(out: &mut Vec<(IpAddr, u16)>, v: (IpAddr, u16)) {
++        if !out.contains(&v) {
++            out.push(v);
++        }
++    }
++    let mut out: Vec<(IpAddr, u16)> = Vec::new();
++    let raw = fs::read_to_string(resolve_root(root, DHCP_UCI)).unwrap_or_default();
++    let pkg = UciPackage::parse(&raw);
++    let mut uses_resolvfile = false;
++    for sec in pkg.sections_of_type("dnsmasq") {
++        if sec
++            .get("disabled")
++            .is_some_and(|v| matches!(v.trim(), "1" | "true" | "yes" | "on"))
++        {
++            continue;
++        }
++        let mut servers: Vec<String> = sec
++            .get_list("server")
++            .into_iter()
++            .map(str::to_string)
++            .collect();
++        if let Some(single) = sec.get("server") {
++            servers.push(single.to_string());
++        }
++        for spec in servers {
++            if let Some(v) = parse_dnsmasq_server_spec(&spec) {
++                push_unique(&mut out, v);
++            }
++        }
++        let noresolv = sec
++            .get("noresolv")
++            .is_some_and(|v| matches!(v.trim(), "1" | "true" | "yes" | "on"));
++        if !noresolv {
++            let resolvfile = sec
++                .get("resolvfile")
++                .map(str::trim)
++                .filter(|v| !v.is_empty())
++                .unwrap_or(DEFAULT_RESOLVFILE);
++            if fs::read_to_string(resolve_root(root, resolvfile))
++                .ok()
++                .is_some_and(|t| !parse_resolv_nameservers(&t).is_empty())
++            {
++                uses_resolvfile = true;
++            }
++        }
++    }
++    if out.is_empty() && uses_resolvfile {
++        // Effective upstreams come from the resolvfile (typically WAN DNS).
++        let mut files = Vec::new();
++        for sec in pkg.sections_of_type("dnsmasq") {
++            let noresolv = sec
++                .get("noresolv")
++                .is_some_and(|v| matches!(v.trim(), "1" | "true" | "yes" | "on"));
++            if noresolv {
++                continue;
++            }
++            let resolvfile = sec
++                .get("resolvfile")
++                .map(str::trim)
++                .filter(|v| !v.is_empty())
++                .unwrap_or(DEFAULT_RESOLVFILE)
++                .to_string();
++            if !files.contains(&resolvfile) {
++                files.push(resolvfile);
++            }
++        }
++        for rel in files {
++            if let Ok(text) = fs::read_to_string(resolve_root(root, &rel)) {
++                for ip in parse_resolv_nameservers(&text) {
++                    push_unique(&mut out, (ip, 53));
++                }
++            }
++        }
++    }
++    out
++}
++
++/// True when at least one configured upstream in `upstreams` answers a real A query.
++pub fn probe_upstreams(upstreams: &[(IpAddr, u16)], probe_host: &str, timeout: Duration) -> bool {
++    upstreams
++        .iter()
++        .any(|(ip, port)| udp_query_a(*ip, *port, probe_host, timeout))
++}
++
++/// True when at least one configured dnsmasq upstream answers a real A query.
++pub fn probe_configured_upstreams(root: &Path, probe_host: &str, timeout: Duration) -> bool {
++    probe_upstreams(&configured_upstreams(root), probe_host, timeout)
++}
++
+ /// Content for dnsmasq's `--servers-file`.  When `fallback` is false (or no
+ /// WAN nameservers are known) the file carries no `server=` directive, so
+ /// dnsmasq only uses the primary upstream from the main configuration.
+@@ -287,14 +420,6 @@ fn udp_query_a(server: IpAddr, port: u16, host: &str, timeout: Duration) -> bool
+     dns_response_has_a(&buf[..n], id)
+ }
+ 
+-/// Probe the primary resolver (AdGuard Home) with a real A query.
+-pub fn probe_primary(probe_host: &str, timeout: Duration) -> bool {
+-    let Ok(ip) = PRIMARY_ADDR.parse::<IpAddr>() else {
+-        return false;
+-    };
+-    udp_query_a(ip, PRIMARY_PORT, probe_host, timeout)
+-}
+-
+ #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+ pub struct Hysteresis {
+     pub fallback: bool,
+@@ -311,6 +436,16 @@ impl Hysteresis {
+         }
+     }
+ 
++    /// Switch to fallback immediately (used when dnsmasq has no configured
++    /// upstream at all).  Returns `true` when the state changed.
++    pub fn force_fallback(&mut self) -> bool {
++        self.ok_run = 0;
++        self.fail_run = FAIL_THRESHOLD;
++        let changed = !self.fallback;
++        self.fallback = true;
++        changed
++    }
++
+     /// Feed one probe result; returns `Some(new_fallback)` on a state change.
+     pub fn observe(&mut self, healthy: bool) -> Option<bool> {
+         if healthy {
+@@ -377,12 +512,21 @@ pub fn watch_step(
+     state: &mut Hysteresis,
+     reload: bool,
+ ) -> Result<bool, String> {
+-    let healthy = probe_primary(probe_host, timeout);
+-    if let Some(now_fallback) = state.observe(healthy) {
+-        if now_fallback {
+-            log_notice("primary upstream (127.0.0.1:5353) unavailable; enabling WAN DNS fallback");
+-        } else {
+-            log_notice("primary upstream (127.0.0.1:5353) recovered; disabling WAN DNS fallback");
++    let upstreams = configured_upstreams(root);
++    if upstreams.is_empty() {
++        // No upstream configured at all: dnsmasq has nowhere to resolve, so
++        // use WAN/ISP DNS immediately without waiting for probe failures.
++        if state.force_fallback() {
++            log_notice("no dnsmasq upstream configured; enabling WAN DNS fallback");
++        }
++    } else {
++        let healthy = probe_upstreams(&upstreams, probe_host, timeout);
++        if let Some(now_fallback) = state.observe(healthy) {
++            if now_fallback {
++                log_notice("configured dnsmasq upstream unavailable; enabling WAN DNS fallback");
++            } else {
++                log_notice("configured dnsmasq upstream recovered; disabling WAN DNS fallback");
++            }
+         }
+     }
+     let desired = if state.fallback {
+@@ -491,17 +635,29 @@ pub fn run_cli(args: &[String]) -> i32 {
+             }
+         },
+         "probe" => {
+-            let ok = probe_primary(&probe_host, timeout);
+-            println!("primary_ok={}", if ok { "1" } else { "0" });
++            let upstreams = configured_upstreams(&root);
++            let ok = probe_configured_upstreams(&root, &probe_host, timeout);
++            let list = upstreams
++                .iter()
++                .map(|(ip, port)| format!("{ip}#{port}"))
++                .collect::<Vec<_>>()
++                .join(",");
++            println!("upstream_ok={} upstreams={}", if ok { "1" } else { "0" }, list);
+             if ok { 0 } else { 1 }
+         }
+         "status" => {
+-            let ok = probe_primary(&probe_host, timeout);
++            let upstreams = configured_upstreams(&root);
++            let ok = probe_configured_upstreams(&root, &probe_host, timeout);
+             let content = read_servers_file(&root);
+             let servers = servers_from_file(&content);
+-            let mut w = JsonWriter::with_capacity(256);
++            let mut w = JsonWriter::with_capacity(320);
+             w.begin_obj();
+-            w.kv_bool("primary_ok", ok);
++            w.kv_bool("upstream_ok", ok);
++            w.key_arr("upstreams");
++            for (ip, port) in &upstreams {
++                w.val_str(&format!("{ip}#{port}"));
++            }
++            w.end_arr();
+             w.kv_bool("fallback_active", servers_file_active(&content));
+             w.key_arr("servers");
+             for ip in &servers {
+@@ -689,6 +845,102 @@ mod tests {
+         srv.join().unwrap();
+     }
+ 
++    #[test]
++    fn parse_dnsmasq_server_spec_handles_ports_ipv6_and_scoped_entries() {
++        assert_eq!(
++            parse_dnsmasq_server_spec("127.0.0.1#5353"),
++            Some(("127.0.0.1".parse().unwrap(), 5353))
++        );
++        assert_eq!(
++            parse_dnsmasq_server_spec("223.5.5.5"),
++            Some(("223.5.5.5".parse().unwrap(), 53))
++        );
++        assert_eq!(
++            parse_dnsmasq_server_spec("[240e:1c:200::1]#5353"),
++            Some(("240e:1c:200::1".parse().unwrap(), 5353))
++        );
++        assert_eq!(
++            parse_dnsmasq_server_spec("8.8.8.8@eth0"),
++            Some(("8.8.8.8".parse().unwrap(), 53))
++        );
++        assert_eq!(parse_dnsmasq_server_spec("/corp.example/10.0.0.1"), None);
++        assert_eq!(parse_dnsmasq_server_spec("dns.example.com"), None);
++        assert_eq!(parse_dnsmasq_server_spec(""), None);
++    }
++
++    #[test]
++    fn configured_upstreams_reads_uci_servers_and_resolvfile_fallback() {
++        let root = tmp_root("uci");
++        fs::create_dir_all(root.join("etc/config")).unwrap();
++        fs::write(
++            root.join("etc/config/dhcp"),
++            "config dnsmasq\n\toption noresolv '1'\n\tlist server '127.0.0.1#5353'\n\tlist server '223.5.5.5'\n",
++        )
++        .unwrap();
++        assert_eq!(
++            configured_upstreams(&root),
++            vec![
++                ("127.0.0.1".parse::<IpAddr>().unwrap(), 5353),
++                ("223.5.5.5".parse::<IpAddr>().unwrap(), 53),
++            ]
++        );
++
++        // No configured server + noresolv=1 -> no upstream (watchdog falls back to WAN DNS).
++        fs::write(
++            root.join("etc/config/dhcp"),
++            "config dnsmasq\n\toption noresolv '1'\n",
++        )
++        .unwrap();
++        assert!(configured_upstreams(&root).is_empty());
++
++        // noresolv=0 -> effective upstreams come from the resolvfile.
++        fs::create_dir_all(root.join("tmp/resolv.conf.d")).unwrap();
++        fs::write(
++            root.join("tmp/resolv.conf.d/resolv.conf.auto"),
++            "nameserver 202.101.172.35\nnameserver 240e:1c:200::1\n",
++        )
++        .unwrap();
++        fs::write(
++            root.join("etc/config/dhcp"),
++            "config dnsmasq\n\toption noresolv '0'\n\toption resolvfile '/tmp/resolv.conf.d/resolv.conf.auto'\n",
++        )
++        .unwrap();
++        assert_eq!(
++            configured_upstreams(&root),
++            vec![
++                ("202.101.172.35".parse::<IpAddr>().unwrap(), 53),
++                ("240e:1c:200::1".parse::<IpAddr>().unwrap(), 53),
++            ]
++        );
++        let _ = fs::remove_dir_all(&root);
++    }
++
++    #[test]
++    fn no_configured_upstream_enables_wan_fallback_immediately() {
++        let root = tmp_root("no-upstream");
++        fs::create_dir_all(root.join("etc/config")).unwrap();
++        fs::write(
++            root.join("etc/config/dhcp"),
++            "config dnsmasq\n\toption noresolv '1'\n",
++        )
++        .unwrap();
++        fs::create_dir_all(root.join("tmp")).unwrap();
++        fs::write(
++            root.join("tmp/resolv.conf.ppp"),
++            "nameserver 202.101.172.35\n",
++        )
++        .unwrap();
++        let mut state = Hysteresis::new(false);
++        assert!(watch_step(&root, "www.baidu.com", Duration::from_millis(200), &mut state, false).unwrap());
++        let content = read_servers_file(&root);
++        assert!(servers_file_active(&content));
++        assert_eq!(
++            servers_from_file(&content),
++            vec!["202.101.172.35".parse::<IpAddr>().unwrap()]
++        );
++        let _ = fs::remove_dir_all(&root);
++    }
++
+     #[test]
+     fn hysteresis_requires_two_consecutive_probes() {
+         let mut h = Hysteresis::new(false);
+-- 
+2.56.1
+
