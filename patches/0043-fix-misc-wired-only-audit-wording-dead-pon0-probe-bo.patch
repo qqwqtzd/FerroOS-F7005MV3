@@ -1,0 +1,81 @@
+From 875e7adb7e8662ed4c99e4edd3aa1003e1fe0e5d Mon Sep 17 00:00:00 2001
+From: qqwqtzd <4132061+qqwqtzd@users.noreply.github.com>
+Date: Sat, 2 Jan 2027 08:36:03 +0800
+Subject: [PATCH 43/43] fix(misc): wired-only audit wording, dead pon0 probe, board
+ metadata docs
+
+- setup_wizard/audit: neutral wording for the CPU-throttled warn (no longer
+  mentions wireless scheduling on the wired-only F7005MV3).
+- ferro-migrate find_pon_netdev: drop the duplicated /sys/class/net/pon0 check.
+- zte-hal BOARD_F7005MV3: document that upstream_i2c_addr=0x50 is the A0h base
+  (A2h page port 0x51 is hard-coded in pon_calibrate, not read from here).
+- ferro-apid capability_rev_u16: document that values are an append-only board
+  enumeration (f7015tv3=21, f7005mv3=22) and intentionally not board_vid.
+---
+ .../zte/zte-rs/crates/ferro-apid/src/setup_wizard/audit.rs  | 2 +-
+ package/zte/zte-rs/crates/ferro-apid/src/snapshot.rs        | 6 ++++++
+ package/zte/zte-rs/crates/ferro-migrate/src/env.rs          | 3 ---
+ package/zte/zte-rs/crates/zte-hal/src/boards.rs             | 3 +++
+ 4 files changed, 10 insertions(+), 4 deletions(-)
+
+diff --git a/package/zte/zte-rs/crates/ferro-apid/src/setup_wizard/audit.rs b/package/zte/zte-rs/crates/ferro-apid/src/setup_wizard/audit.rs
+index ad160abc..e3dcabc6 100644
+--- a/package/zte/zte-rs/crates/ferro-apid/src/setup_wizard/audit.rs
++++ b/package/zte/zte-rs/crates/ferro-apid/src/setup_wizard/audit.rs
+@@ -114,7 +114,7 @@ pub(super) fn evaluate_audit_for_board(
+                 "warn",
+                 8,
+                 format!(
+-                    "处理器处于低频限制态（策略={}，上限 {} MHz），可能限制 PPPoE 与无线调度",
++                    "处理器处于低频限制态（策略={}，上限 {} MHz），可能影响 PPPoE 与分组转发性能",
+                     if cur.cpu_governor.is_empty() {
+                         "未知"
+                     } else {
+diff --git a/package/zte/zte-rs/crates/ferro-apid/src/snapshot.rs b/package/zte/zte-rs/crates/ferro-apid/src/snapshot.rs
+index 68941bd7..28125099 100644
+--- a/package/zte/zte-rs/crates/ferro-apid/src/snapshot.rs
++++ b/package/zte/zte-rs/crates/ferro-apid/src/snapshot.rs
+@@ -2313,6 +2313,12 @@ impl BoardCapabilities {
+         format!("{}:{}", self.board_id, self.compat_version)
+     }
+ 
++    /// Stable per-board numeric fingerprint embedded in blackbox telemetry frames.
++    ///
++    /// This is an append-only board enumeration, NOT the bootloader `vid`
++    /// (`BoardCapabilities::board_vid`): newer ZX279133 boards deliberately differ
++    /// from their vid (f7015tv3 -> 21 vs vid 4, f7005mv3 -> 22 vs vid 5). Do not
++    /// "align" these numbers with the vid; they are part of the telemetry ABI.
+     pub fn capability_rev_u16(&self) -> u16 {
+         match self.board_id.as_str() {
+             "g100s-17n3" => 14,
+diff --git a/package/zte/zte-rs/crates/ferro-migrate/src/env.rs b/package/zte/zte-rs/crates/ferro-migrate/src/env.rs
+index 6406e366..1503e8bc 100644
+--- a/package/zte/zte-rs/crates/ferro-migrate/src/env.rs
++++ b/package/zte/zte-rs/crates/ferro-migrate/src/env.rs
+@@ -535,9 +535,6 @@ impl Env {
+         if self.path("/sys/class/net/pon").is_dir() {
+             return Some("pon".to_string());
+         }
+-        if self.path("/sys/class/net/pon0").is_dir() {
+-            return Some("pon0".to_string());
+-        }
+         None
+     }
+ 
+diff --git a/package/zte/zte-rs/crates/zte-hal/src/boards.rs b/package/zte/zte-rs/crates/zte-hal/src/boards.rs
+index 838096b2..4bffa539 100644
+--- a/package/zte/zte-rs/crates/zte-hal/src/boards.rs
++++ b/package/zte/zte-rs/crates/zte-hal/src/boards.rs
+@@ -1166,6 +1166,9 @@ pub const BOARD_F7005MV3: BoardProfile = BoardProfile {
+     optical: OpticalBusSpec {
+         upstream_i2c_bus: 0,
+         upstream_bosa_chip: "GN28L97",
++        // GN28L97B BOSA: 0x50 is the 7-bit A0h base address (pon_calibrate uses the
++        // hard-coded BOSA_I2C_ADDR_A0=0x50 / A2=0x51 pair; realtek i2cdetect shows
++        // A2h as 0x51). Keep 0x50 for parity with the other GN28L97 boards.
+         upstream_i2c_addr: 0x50,
+         txp_gpio: "gpio2.2",
+         pon_power_gpio: None,
+-- 
+2.56.1
+
