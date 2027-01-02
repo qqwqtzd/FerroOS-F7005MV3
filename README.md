@@ -39,14 +39,22 @@
 
 | 项 | 状态 |
 | --- | --- |
+| 上游基线 | `v7.0.2`（FerroOS 6.6.0，commit `bb51fbce`）；补丁栈 **44 个**，`scripts/validate-patches.sh v7.0.2` 重放通过 |
+| 最新 release | `f7005mv3-v7.0.2`（build `a9e8c4ba48c97119179fd6dd3cedb232b7aab815`，2027-01-02；OTA `release_sequence=702`；签名清单 + 滚动 `ota` 通道） |
+| 实机 OTA 升级 | ✅ v6.3.1（39 补丁）→ v7.0.2（40 补丁）`--keep-config` OTA 已验证（2027-01-02，重启约 75 s，`/etc/zwrt_build` 一致，配置/静态租约/路由全部保留） |
 | 实机刷入（bootweb，5 分区布局） | ✅ 已验证（2026-12-31） |
-| Web / SSH / 首次设密码（shadow 工具） | ✅ 已验证 |
-| PON 校准（GN28L97B） | ✅ `calib_status=applied`；O5 注册 / OMCI / PPPoE 待光纤接入后复验 |
-| 纯有线 UI（隐藏 Wi‑Fi / FTTR） | ✅ 0013 / 0014 / 0022 已并入，界面仍在打磨 |
-| 固件更新（Web 上传 / 在线 OTA / sysupgrade） | ✅ 0016 / 0017 已并入新 build，Web 上传/OTA 待逐项复验 |
-| lan1 2.5G / USB 3.0+2.0 / LED | ✅ 面板灯光开关已验证（0021/0023），USB LED 触发器已加载（0020）；2.5G/USB 存储待接线复验 |
+| Web / SSH / 首次设密码（shadow 工具） | ✅ 已验证（v7 重写后的新 Web UI） |
+| PON 校准（GN28L97B） | ✅ `calib_status=applied`；O5 注册 / OMCI / PPPoE（IPv4+IPv6）/ DDM 已在实机验证 |
+| 纯有线 UI（隐藏 Wi‑Fi / FTTR） | ✅ 0013 / 0014 / 0022 / 0027 / 0029 已按 v7 新模块重新落位；`/api/capabilities` 返回无 Wi‑Fi / 无 FTTR |
+| 固件更新（Web 上传 / 在线 OTA / sysupgrade） | ✅ 0016 / 0017 / 0024 已并入；0041 起 OTA 以 `build_id` 判重（修掉 tag 版本号与固件内部 `zwrt_version` 错位导致的「永远提示有更新」）；0041–0044 待下一上游 tag 构建生效 |
+| 网络 / 硬件卸载 | ✅ NPU 硬件 NAT 卸载（`offload_summary error=0`、ZCAM 5120/5120）、SQM-NPU autorate 1250M/60M、双核 IRQ 隔离（`packet_steering=0`） |
+| 散热 / 频率 | ✅ 无风扇默认 `schedutil 500–1000 MHz`（0035 / 0038 + 0042 修掉旧标记遗留的 `performance/688128` 设备）；thermal trips 75/82/88/100 ℃ |
+| 电源管理 | ✅ 0044：LAN EEE / 2.5G→1G 降速开机自动对账（修复「配置为关但 lan1 EEE 实际开启」与降速重启丢失） |
+| LAN 2.5G / USB 3.0+2.0 / LED | ✅ 面板灯光开关已验证（0021/0023），USB LED 触发器已加载（0020）；2.5G / USB 存储等硬件项待接线复验 |
+| 自动构建 | ✅ cron `23 */6 * * *` 自动跟随上游最新 stable（不 pin tag）；冲突在编译前停止并指明补丁文件 |
 
-最新改动见 `git log --oneline -20`；问题反馈请开 [GitHub Issue](https://github.com/qqwqtzd/FerroOS-F7005MV3/issues)。
+> 说明：`f7005mv3-v7.0.2` 构建（`a9e8c4b`）含 40 补丁；0041–0044 已合入 `main`，将在上游下一个 tag 的自动构建中进入固件。
+> 最新改动见 `git log --oneline -20`；问题反馈请开 [GitHub Issue](https://github.com/qqwqtzd/FerroOS-F7005MV3/issues)。
 
 ## 适用机型与严禁互刷
 
