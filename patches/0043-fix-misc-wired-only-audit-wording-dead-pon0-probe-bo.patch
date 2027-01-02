@@ -1,7 +1,7 @@
 From e4f3542a5b53e5ecae9d184ec78e137a3da6d949 Mon Sep 17 00:00:00 2001
 From: qqwqtzd <4132061+qqwqtzd@users.noreply.github.com>
 Date: Sat, 2 Jan 2027 08:36:03 +0800
-Subject: [PATCH 43/45] fix(misc): wired-only audit wording, dead pon0 probe,
+Subject: [PATCH 43/46] fix(misc): wired-only audit wording, dead pon0 probe,
  board metadata docs
 
 - setup_wizard/audit: neutral wording for the CPU-throttled warn (no longer

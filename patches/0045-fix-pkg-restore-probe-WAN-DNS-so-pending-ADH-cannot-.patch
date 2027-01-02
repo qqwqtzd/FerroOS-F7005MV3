@@ -1,7 +1,7 @@
 From e689e7c1832f67d133d9e7a732b10aeb6eadb99c Mon Sep 17 00:00:00 2001
 From: qqwqtzd <4132061+qqwqtzd@users.noreply.github.com>
 Date: Sat, 2 Jan 2027 17:56:03 +0800
-Subject: [PATCH 45/45] fix(pkg-restore): probe WAN DNS so pending ADH cannot
+Subject: [PATCH 45/46] fix(pkg-restore): probe WAN DNS so pending ADH cannot
  deadlock package restore
 
 After sysupgrade, user-installed packages in the overlay are removed while

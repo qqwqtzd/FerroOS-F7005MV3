@@ -1,7 +1,7 @@
 From 13329b9922ae0a263e562d22375544899a23cbb5 Mon Sep 17 00:00:00 2001
 From: qqwqtzd <4132061+qqwqtzd@users.noreply.github.com>
 Date: Sat, 2 Jan 2027 03:44:40 +0800
-Subject: [PATCH 07/45] ferro-migrate: recognise F7005MV3 and compute compat
+Subject: [PATCH 07/46] ferro-migrate: recognise F7005MV3 and compute compat
  1.0 from 233 MiB UBI
 
 ---

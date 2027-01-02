@@ -1,7 +1,7 @@
 From 7ac7c356fcb554a1524faf356602f50cdd78823f Mon Sep 17 00:00:00 2001
 From: qqwqtzd <4132061+qqwqtzd@users.noreply.github.com>
 Date: Sat, 2 Jan 2027 08:01:37 +0800
-Subject: [PATCH 41/45] fix(ota): never offer/download/apply an identical
+Subject: [PATCH 41/46] fix(ota): never offer/download/apply an identical
  build_id as an update
 
 Upstream FerroOS tags can carry a SemVer newer than the firmware's internal

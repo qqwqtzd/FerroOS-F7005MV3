@@ -1,7 +1,7 @@
 From 967d09a996d2925fc8678685fc6fe59b6350942a Mon Sep 17 00:00:00 2001
 From: qqwqtzd <4132061+qqwqtzd@users.noreply.github.com>
 Date: Sat, 2 Jan 2027 04:01:28 +0800
-Subject: [PATCH 22/45] fix(web): remove Wi-Fi/SSID remnants on wired-only
+Subject: [PATCH 22/46] fix(web): remove Wi-Fi/SSID remnants on wired-only
  boards
 
 ---

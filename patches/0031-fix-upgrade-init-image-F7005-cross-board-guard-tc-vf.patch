@@ -1,7 +1,7 @@
 From dd441c312c7fff35ccd9e53893c8d9f23f046724 Mon Sep 17 00:00:00 2001
 From: qqwqtzd <4132061+qqwqtzd@users.noreply.github.com>
 Date: Sat, 2 Jan 2027 04:09:23 +0800
-Subject: [PATCH 31/45] fix(upgrade,init,image): F7005 cross-board guard,
+Subject: [PATCH 31/46] fix(upgrade,init,image): F7005 cross-board guard,
  tc/vfat packaging, listen bind, wifi-gate skip
 
 ---

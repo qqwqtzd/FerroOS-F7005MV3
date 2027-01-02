@@ -1,7 +1,7 @@
 From 6ce4fec8096b0e77cf2f8a477fe64f4efa3dbfce Mon Sep 17 00:00:00 2001
 From: qqwqtzd <4132061+qqwqtzd@users.noreply.github.com>
 Date: Sat, 2 Jan 2027 04:09:23 +0800
-Subject: [PATCH 35/45] fix(cpufreq): default fanless F7005MV3 to schedutil 1
+Subject: [PATCH 35/46] fix(cpufreq): default fanless F7005MV3 to schedutil 1
  GHz and keep wizard aligned
 
 ---
