@@ -1,7 +1,7 @@
 From 4f0aaac0b5b3a9e26ded53ae0d17b8ce5db64f44 Mon Sep 17 00:00:00 2001
 From: qqwqtzd <4132061+qqwqtzd@users.noreply.github.com>
 Date: Sat, 2 Jan 2027 03:44:39 +0800
-Subject: [PATCH 06/44] ferro-apid: add f7005mv3 capabilities snapshot and
+Subject: [PATCH 06/45] ferro-apid: add f7005mv3 capabilities snapshot and
  model labels
 
 ---

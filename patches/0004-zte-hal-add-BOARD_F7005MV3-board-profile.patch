@@ -1,7 +1,7 @@
 From 9ce23123b0665a264e2ef694676e15ecb4c1da69 Mon Sep 17 00:00:00 2001
 From: qqwqtzd <4132061+qqwqtzd@users.noreply.github.com>
 Date: Sat, 2 Jan 2027 03:44:39 +0800
-Subject: [PATCH 04/44] zte-hal: add BOARD_F7005MV3 board profile
+Subject: [PATCH 04/45] zte-hal: add BOARD_F7005MV3 board profile
 
 ---
  .../zte/zte-rs/crates/zte-hal/src/boards.rs   | 64 +++++++++++++++++++

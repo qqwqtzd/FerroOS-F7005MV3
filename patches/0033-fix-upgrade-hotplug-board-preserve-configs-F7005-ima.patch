@@ -1,7 +1,7 @@
 From 695086e7ddae1e4a49e8d2e11de38c5172f77991 Mon Sep 17 00:00:00 2001
 From: qqwqtzd <4132061+qqwqtzd@users.noreply.github.com>
 Date: Sat, 2 Jan 2027 04:09:23 +0800
-Subject: [PATCH 33/44] fix(upgrade,hotplug,board): preserve configs, F7005
+Subject: [PATCH 33/45] fix(upgrade,hotplug,board): preserve configs, F7005
  image precheck, LED/NTP/iface/ksmbd fixes
 
 ---

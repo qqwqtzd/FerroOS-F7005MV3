@@ -1,7 +1,7 @@
 From 79fedb6f20d2b3677c720065f0ab82fca40daa05 Mon Sep 17 00:00:00 2001
 From: qqwqtzd <4132061+qqwqtzd@users.noreply.github.com>
 Date: Sat, 2 Jan 2027 04:01:28 +0800
-Subject: [PATCH 24/44] fix(ota,upgrade): secure staging paths, FIT/UBI guards,
+Subject: [PATCH 24/45] fix(ota,upgrade): secure staging paths, FIT/UBI guards,
  upgrade error handling
 
 ---

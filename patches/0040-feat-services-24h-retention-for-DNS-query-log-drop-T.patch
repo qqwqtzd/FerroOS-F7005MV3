@@ -1,7 +1,7 @@
 From e5b2d84dc1b51ee7f2cff4f34ae2b8ab5113de46 Mon Sep 17 00:00:00 2001
 From: qqwqtzd <4132061+qqwqtzd@users.noreply.github.com>
 Date: Sat, 2 Jan 2027 04:10:37 +0800
-Subject: [PATCH 40/44] feat(services): 24h retention for DNS query log, drop
+Subject: [PATCH 40/45] feat(services): 24h retention for DNS query log, drop
  Top-domain hint (patch 0040)
 
 ---

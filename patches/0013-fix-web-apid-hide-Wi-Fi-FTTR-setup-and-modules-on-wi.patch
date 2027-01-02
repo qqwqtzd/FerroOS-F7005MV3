@@ -1,7 +1,7 @@
 From c2bca49b0929b1259e659911c68da22eb5642065 Mon Sep 17 00:00:00 2001
 From: qqwqtzd <4132061+qqwqtzd@users.noreply.github.com>
 Date: Sat, 2 Jan 2027 03:49:16 +0800
-Subject: [PATCH 13/44] fix(web,apid): hide Wi-Fi/FTTR setup and modules on
+Subject: [PATCH 13/45] fix(web,apid): hide Wi-Fi/FTTR setup and modules on
  wired-only boards
 
 ---

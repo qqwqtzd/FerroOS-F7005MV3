@@ -1,7 +1,7 @@
 From 756d4cf7f42ff31183f1d0c06e3748e1504d0996 Mon Sep 17 00:00:00 2001
 From: qqwqtzd <4132061+qqwqtzd@users.noreply.github.com>
 Date: Sat, 2 Jan 2027 04:00:55 +0800
-Subject: [PATCH 20/44] fix(configs): enable kmod-usb-ledtrig-usbport for
+Subject: [PATCH 20/45] fix(configs): enable kmod-usb-ledtrig-usbport for
  F7005MV3 USB LEDs
 
 ---

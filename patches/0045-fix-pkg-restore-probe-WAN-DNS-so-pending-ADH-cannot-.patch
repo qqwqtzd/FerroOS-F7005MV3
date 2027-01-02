@@ -1,0 +1,471 @@
+From e689e7c1832f67d133d9e7a732b10aeb6eadb99c Mon Sep 17 00:00:00 2001
+From: qqwqtzd <4132061+qqwqtzd@users.noreply.github.com>
+Date: Sat, 2 Jan 2027 17:56:03 +0800
+Subject: [PATCH 45/45] fix(pkg-restore): probe WAN DNS so pending ADH cannot
+ deadlock package restore
+
+After sysupgrade, user-installed packages in the overlay are removed while
+/etc/config is preserved.  With dnsmasq set to no-resolv and its only
+upstream at 127.0.0.1#5353 (AdGuard Home), the system resolver cannot resolve
+apk repository hosts while AdGuard Home is itself the pending package, so
+ferro-pkg-restore stops at waiting_wan / dns_unresolved and never reinstalls
+it (a manual 'apk add adguardhome' was required).
+
+- add SystemOps::resolve_host_wan_fallback: parse non-loopback nameservers
+  from /tmp/resolv.conf.ppp, /tmp/resolv.conf.d/resolv.conf.auto and
+  /tmp/resolv.conf.auto and issue a small UDP DNS A query (no new crate dep)
+- check_repo_dns_ready retries repository hosts against those WAN nameservers
+  when the system resolver fails
+- ntp hotplug also retries waiting_wan state (not only waiting_ntp)
+- unit tests for resolv parsing, DNS query/response wire format, fallback path
+
+Verified: cargo test --offline -p ferro-pkg-restore (9 unit + 28 integration).
+---
+ .../etc/hotplug.d/ntp/98-ferro-pkg-restore    |   5 +-
+ .../crates/ferro-pkg-restore/src/readiness.rs | 376 +++++++++++++++++-
+ 2 files changed, 378 insertions(+), 3 deletions(-)
+
+diff --git a/package/zte/zte-core/files/etc/hotplug.d/ntp/98-ferro-pkg-restore b/package/zte/zte-core/files/etc/hotplug.d/ntp/98-ferro-pkg-restore
+index a46bb353..38f6be3e 100644
+--- a/package/zte/zte-core/files/etc/hotplug.d/ntp/98-ferro-pkg-restore
++++ b/package/zte/zte-core/files/etc/hotplug.d/ntp/98-ferro-pkg-restore
+@@ -2,14 +2,15 @@
+ # SPDX-License-Identifier: GPL-2.0-only
+ #
+ # Wake ferro-pkg-restore once NTP achieves stratum lock if restoration was
+-# deferred due to invalid wall-clock / TLS certificate validity errors.
++# deferred due to invalid wall-clock / TLS certificate validity errors, or was
++# still waiting for WAN DNS when the interface came up.
+ 
+ case "${ACTION:-}" in stratum|step) ;; *) exit 0 ;; esac
+ 
+ [ -x /usr/sbin/ferro-pkg-restore ] || exit 0
+ 
+ [ -f /etc/backup/pkg-restore-state.json ] || exit 0
+-grep -Eq '"state"[[:space:]]*:[[:space:]]*"waiting_ntp"' /etc/backup/pkg-restore-state.json 2>/dev/null || exit 0
++grep -Eq '"state"[[:space:]]*:[[:space:]]*"waiting_(ntp|wan)"' /etc/backup/pkg-restore-state.json 2>/dev/null || exit 0
+ 
+ (
+ 	err_file="/tmp/.ferro-pkg-restore.ntp.$$"
+diff --git a/package/zte/zte-rs/crates/ferro-pkg-restore/src/readiness.rs b/package/zte/zte-rs/crates/ferro-pkg-restore/src/readiness.rs
+index 345c9008..487a4784 100644
+--- a/package/zte/zte-rs/crates/ferro-pkg-restore/src/readiness.rs
++++ b/package/zte/zte-rs/crates/ferro-pkg-restore/src/readiness.rs
+@@ -3,7 +3,7 @@
+ //! bounded 3-step backoff, and injectable `SystemOps` for offline host tests.
+ 
+ use std::fs;
+-use std::net::ToSocketAddrs;
++use std::net::{IpAddr, SocketAddr, ToSocketAddrs, UdpSocket};
+ use std::path::Path;
+ use std::process::{Command, Stdio};
+ use std::thread;
+@@ -66,6 +66,13 @@ impl CmdOutput {
+ pub trait SystemOps {
+     fn has_default_route(&self, sysroot: &Path) -> bool;
+     fn resolve_host(&self, host: &str) -> bool;
++    /// Fallback resolver used when the system resolver depends on a local
++    /// service that may itself be a pending package (e.g. dnsmasq forwards to
++    /// AdGuard Home on 127.0.0.1#5353).  Production probes WAN-provided
++    /// nameservers directly; mocks keep the default `false`.
++    fn resolve_host_wan_fallback(&self, _sysroot: &Path, _host: &str) -> bool {
++        false
++    }
+     fn now_unix_secs(&self) -> u64;
+     fn overlay_avail_bytes(&self, sysroot: &Path) -> Option<u64>;
+     fn sleep(&self, duration: Duration);
+@@ -89,6 +96,13 @@ impl SystemOps for RealSystemOps {
+             .is_some()
+     }
+ 
++    fn resolve_host_wan_fallback(&self, sysroot: &Path, host: &str) -> bool {
++        wan_dns_servers(sysroot)
++            .into_iter()
++            .take(4)
++            .any(|server| udp_dns_a_query(server, host))
++    }
++
+     fn now_unix_secs(&self) -> u64 {
+         now_unix_secs()
+     }
+@@ -182,6 +196,12 @@ pub fn has_ipv6_default_route(proc_net_ipv6_route: &str) -> bool {
+ }
+ 
+ /// Verify at least one active repository hostname resolves via DNS (`ToSocketAddrs`).
++///
++/// If the system resolver fails, retry against WAN-provided nameservers parsed
++/// from `/tmp/resolv.conf.ppp` / `/tmp/resolv.conf.d/resolv.conf.auto`.  This
++/// breaks the bootstrap deadlock where dnsmasq is configured `no-resolv` with
++/// only `server=127.0.0.1#5353` (AdGuard Home) while `adguardhome` itself is
++/// the pending package that needs to be restored after sysupgrade.
+ pub fn check_repo_dns_ready(sysroot: &Path, ops: &dyn SystemOps) -> bool {
+     let mut hosts = apk::parse_repo_hosts(sysroot);
+     if hosts.is_empty() {
+@@ -189,6 +209,204 @@ pub fn check_repo_dns_ready(sysroot: &Path, ops: &dyn SystemOps) -> bool {
+         hosts.push("heroicus.github.io".to_string());
+     }
+     hosts.iter().any(|h| ops.resolve_host(h))
++        || hosts
++            .iter()
++            .any(|h| ops.resolve_host_wan_fallback(sysroot, h))
++}
++
++/// Parse `nameserver <ip>` entries from a resolv.conf body, keeping only
++/// non-loopback / non-link-local / non-multicast addresses (deduplicated).
++pub fn parse_resolv_nameservers(text: &str) -> Vec<IpAddr> {
++    let mut out = Vec::new();
++    for line in text.lines() {
++        let line = line.split('#').next().unwrap_or("");
++        let mut cols = line.split_ascii_whitespace();
++        if !cols
++            .next()
++            .is_some_and(|c| c.eq_ignore_ascii_case("nameserver"))
++        {
++            continue;
++        }
++        let Some(tok) = cols.next() else { continue };
++        let Ok(ip) = tok.parse::<IpAddr>() else {
++            continue;
++        };
++        if !usable_wan_dns(ip) || out.contains(&ip) {
++            continue;
++        }
++        out.push(ip);
++    }
++    out
++}
++
++fn usable_wan_dns(ip: IpAddr) -> bool {
++    match ip {
++        IpAddr::V4(v4) => {
++            !(v4.is_loopback() || v4.is_unspecified() || v4.is_multicast() || v4.is_link_local())
++        }
++        IpAddr::V6(v6) => {
++            let first = v6.segments()[0];
++            let link_local = (first & 0xffc0) == 0xfe80;
++            !(v6.is_loopback()
++                || v6.is_unspecified()
++                || v6.is_multicast()
++                || link_local)
++        }
++    }
++}
++
++/// Collect WAN-provided non-loopback nameservers, bypassing the local
++/// dnsmasq/AdGuardHome system resolver.
++pub fn wan_dns_servers(sysroot: &Path) -> Vec<IpAddr> {
++    const CANDIDATES: &[&str] = &[
++        "/tmp/resolv.conf.ppp",
++        "/tmp/resolv.conf.d/resolv.conf.auto",
++        "/tmp/resolv.conf.auto",
++        "/etc/resolv.conf",
++    ];
++    let mut out = Vec::new();
++    for rel in CANDIDATES {
++        let Ok(raw) = fs::read_to_string(resolve_sysroot(sysroot, rel)) else {
++            continue;
++        };
++        for ip in parse_resolv_nameservers(&raw) {
++            if !out.contains(&ip) {
++                out.push(ip);
++            }
++        }
++    }
++    out
++}
++
++fn fresh_dns_id() -> u16 {
++    let nanos = std::time::SystemTime::now()
++        .duration_since(UNIX_EPOCH)
++        .map(|d| d.subsec_nanos())
++        .unwrap_or(0);
++    let mixed = (nanos as u64) ^ ((std::process::id() as u64).wrapping_mul(0x9e37_79b9));
++    (mixed ^ (mixed >> 16)) as u16
++}
++
++/// Build a minimal recursive DNS A-record query (header + QNAME + QTYPE + QCLASS).
++pub fn build_dns_a_query(id: u16, host: &str) -> Option<Vec<u8>> {
++    let host = host.trim().trim_end_matches('.');
++    if host.is_empty() || host.len() > 253 {
++        return None;
++    }
++    let mut out = Vec::with_capacity(12 + host.len() + 6);
++    out.extend_from_slice(&id.to_be_bytes());
++    out.extend_from_slice(&[0x01, 0x00]); // RD=1
++    out.extend_from_slice(&1u16.to_be_bytes()); // QDCOUNT
++    out.extend_from_slice(&[0, 0, 0, 0, 0, 0]);
++    for label in host.split('.') {
++        if label.is_empty() || label.len() > 63 {
++            return None;
++        }
++        out.push(label.len() as u8);
++        out.extend_from_slice(label.as_bytes());
++    }
++    out.push(0);
++    out.extend_from_slice(&1u16.to_be_bytes()); // QTYPE A
++    out.extend_from_slice(&1u16.to_be_bytes()); // QCLASS IN
++    Some(out)
++}
++
++fn skip_dns_name(buf: &[u8], mut pos: usize) -> Option<usize> {
++    loop {
++        let len = *buf.get(pos)?;
++        if len == 0 {
++            return Some(pos + 1);
++        }
++        if len & 0xc0 == 0xc0 {
++            return (pos + 1 < buf.len()).then_some(pos + 2);
++        }
++        if len & 0xc0 != 0 {
++            return None;
++        }
++        pos = pos.checked_add(1 + len as usize)?;
++        if pos > buf.len() {
++            return None;
++        }
++    }
++}
++
++/// Validate a DNS response: matching ID, QR=1, RCODE=NOERROR, and at least one
++/// A (type 1, 4-byte rdata) answer record.
++pub fn dns_response_has_a(resp: &[u8], id: u16) -> bool {
++    if resp.len() < 12 {
++        return false;
++    }
++    if u16::from_be_bytes([resp[0], resp[1]]) != id {
++        return false;
++    }
++    let flags = u16::from_be_bytes([resp[2], resp[3]]);
++    if flags & 0x8000 == 0 || flags & 0x000f != 0 {
++        return false;
++    }
++    let qd = u16::from_be_bytes([resp[4], resp[5]]) as usize;
++    let an = u16::from_be_bytes([resp[6], resp[7]]) as usize;
++    if an == 0 {
++        return false;
++    }
++    let mut pos = 12usize;
++    for _ in 0..qd {
++        let Some(next) = skip_dns_name(resp, pos) else {
++            return false;
++        };
++        let Some(next) = next.checked_add(4) else {
++            return false;
++        };
++        if next > resp.len() {
++            return false;
++        }
++        pos = next;
++    }
++    for _ in 0..an {
++        let Some(next) = skip_dns_name(resp, pos) else {
++            return false;
++        };
++        if next + 10 > resp.len() {
++            return false;
++        }
++        let rtype = u16::from_be_bytes([resp[next], resp[next + 1]]);
++        let rdlen = u16::from_be_bytes([resp[next + 8], resp[next + 9]]) as usize;
++        let Some(end) = next.checked_add(10 + rdlen) else {
++            return false;
++        };
++        if end > resp.len() {
++            return false;
++        }
++        if rtype == 1 && rdlen == 4 {
++            return true;
++        }
++        pos = end;
++    }
++    false
++}
++
++fn udp_dns_a_query(server: IpAddr, host: &str) -> bool {
++    let id = fresh_dns_id();
++    let Some(query) = build_dns_a_query(id, host) else {
++        return false;
++    };
++    let bind = if server.is_ipv4() { "0.0.0.0:0" } else { "[::]:0" };
++    let Ok(sock) = UdpSocket::bind(bind) else {
++        return false;
++    };
++    if sock
++        .set_read_timeout(Some(Duration::from_millis(1500)))
++        .is_err()
++    {
++        return false;
++    }
++    if sock.send_to(&query, SocketAddr::new(server, 53)).is_err() {
++        return false;
++    }
++    let mut buf = [0u8; 512];
++    let Ok((n, _)) = sock.recv_from(&mut buf) else {
++        return false;
++    };
++    dns_response_has_a(&buf[..n], id)
+ }
+ 
+ /// Verify wall-clock validity before HTTPS `apk` calls:
+@@ -318,3 +536,159 @@ pub fn fs_avail_bytes(path: &Path) -> Option<u64> {
+ pub fn fs_avail_bytes(_path: &Path) -> Option<u64> {
+     None
+ }
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use std::path::PathBuf;
++
++    fn tmp_root(name: &str) -> PathBuf {
++        let nanos = std::time::SystemTime::now()
++            .duration_since(UNIX_EPOCH)
++            .map(|d| d.as_nanos())
++            .unwrap_or(0);
++        let dir = std::env::temp_dir().join(format!(
++            "ferro-pkg-restore-{name}-{}-{nanos}",
++            std::process::id()
++        ));
++        let _ = fs::remove_dir_all(&dir);
++        fs::create_dir_all(&dir).unwrap();
++        dir
++    }
++
++    #[test]
++    fn parse_resolv_nameservers_filters_loopback_and_dedups() {
++        let raw = "# generated\nnameserver 127.0.0.1\nnameserver ::1\n                   nameserver 202.101.172.35\nnameserver 240e:1c:200::1\n                   nameserver fe80::1\nnameserver 169.254.1.1\nnameserver 202.101.172.35\n                   nameserver not-an-ip\n";
++        let got = parse_resolv_nameservers(raw);
++        assert_eq!(
++            got,
++            vec![
++                "202.101.172.35".parse::<IpAddr>().unwrap(),
++                "240e:1c:200::1".parse::<IpAddr>().unwrap(),
++            ]
++        );
++    }
++
++    #[test]
++    fn wan_dns_servers_reads_ppp_and_auto_files() {
++        let root = tmp_root("wan-dns");
++        fs::create_dir_all(root.join("tmp/resolv.conf.d")).unwrap();
++        fs::write(
++            root.join("tmp/resolv.conf.ppp"),
++            "nameserver 202.101.172.35\nnameserver 202.101.172.46\n",
++        )
++        .unwrap();
++        fs::write(
++            root.join("tmp/resolv.conf.d/resolv.conf.auto"),
++            "# Interface wan_6\nnameserver 240e:1c:200::1\nnameserver 202.101.172.35\n",
++        )
++        .unwrap();
++        let got = wan_dns_servers(&root);
++        assert_eq!(
++            got,
++            vec![
++                "202.101.172.35".parse::<IpAddr>().unwrap(),
++                "202.101.172.46".parse::<IpAddr>().unwrap(),
++                "240e:1c:200::1".parse::<IpAddr>().unwrap(),
++            ]
++        );
++        let _ = fs::remove_dir_all(&root);
++    }
++
++    #[test]
++    fn dns_a_query_wire_format() {
++        let q = build_dns_a_query(0x1234, "downloads.openwrt.org").unwrap();
++        assert_eq!(&q[0..2], &[0x12, 0x34]);
++        assert_eq!(&q[2..4], &[0x01, 0x00]);
++        assert_eq!(&q[4..6], &[0x00, 0x01]);
++        assert_eq!(&q[6..12], &[0, 0, 0, 0, 0, 0]);
++        assert_eq!(
++            &q[12..],
++            b"\x09downloads\x07openwrt\x03org\x00\x00\x01\x00\x01"
++        );
++        assert_eq!(q.len(), 39);
++        assert!(build_dns_a_query(1, "").is_none());
++        assert!(build_dns_a_query(1, "a..b").is_none());
++    }
++
++    #[test]
++    fn dns_response_parses_cname_plus_a_and_rejects_errors() {
++        let id = 0x1234u16;
++        let q = build_dns_a_query(id, "downloads.openwrt.org").unwrap();
++        let mut resp = Vec::new();
++        resp.extend_from_slice(&q[0..2]);
++        resp.extend_from_slice(&[0x81, 0x80]); // QR=1, RD=1, RA=1, NOERROR
++        resp.extend_from_slice(&[0x00, 0x01]); // QDCOUNT
++        resp.extend_from_slice(&[0x00, 0x02]); // ANCOUNT
++        resp.extend_from_slice(&[0, 0, 0, 0]); // NSCOUNT + ARCOUNT
++        resp.extend_from_slice(&q[12..]);
++        // CNAME answer: pointer to offset 12, type 5, class 1, ttl 60, rdlen 2, rdata pointer
++        resp.extend_from_slice(&[0xc0, 0x0c, 0x00, 0x05, 0x00, 0x01, 0, 0, 0, 60, 0x00, 0x02, 0xc0, 0x0c]);
++        // A answer
++        resp.extend_from_slice(&[0xc0, 0x0c, 0x00, 0x01, 0x00, 0x01, 0, 0, 0, 60, 0x00, 0x04, 1, 2, 3, 4]);
++        assert!(dns_response_has_a(&resp, id));
++        assert!(!dns_response_has_a(&resp, id.wrapping_add(1)));
++        let mut nxdomain = resp.clone();
++        nxdomain[3] = 0x83; // RCODE=3
++        assert!(!dns_response_has_a(&nxdomain, id));
++        let mut no_answer = resp.clone();
++        no_answer[7] = 0;
++        assert!(!dns_response_has_a(&no_answer, id));
++    }
++
++    struct FallbackOps {
++        system: bool,
++        fallback: bool,
++        fallback_calls: std::sync::atomic::AtomicUsize,
++    }
++
++    impl SystemOps for FallbackOps {
++        fn has_default_route(&self, _sysroot: &Path) -> bool {
++            true
++        }
++        fn resolve_host(&self, _host: &str) -> bool {
++            self.system
++        }
++        fn resolve_host_wan_fallback(&self, _sysroot: &Path, _host: &str) -> bool {
++            self.fallback_calls
++                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
++            self.fallback
++        }
++        fn now_unix_secs(&self) -> u64 {
++            1_766_620_500
++        }
++        fn overlay_avail_bytes(&self, _sysroot: &Path) -> Option<u64> {
++            None
++        }
++        fn sleep(&self, _duration: Duration) {}
++        fn run_cmd(&self, _program: &str, _args: &[&str]) -> Result<CmdOutput, String> {
++            Err("unused".to_string())
++        }
++    }
++
++    #[test]
++    fn check_repo_dns_ready_uses_wan_fallback_when_system_resolver_fails() {
++        let root = tmp_root("dns-fallback");
++        let ops = FallbackOps {
++            system: false,
++            fallback: true,
++            fallback_calls: std::sync::atomic::AtomicUsize::new(0),
++        };
++        assert!(check_repo_dns_ready(&root, &ops));
++        assert!(ops.fallback_calls.load(std::sync::atomic::Ordering::SeqCst) >= 1);
++        let ops2 = FallbackOps {
++            system: false,
++            fallback: false,
++            fallback_calls: std::sync::atomic::AtomicUsize::new(0),
++        };
++        assert!(!check_repo_dns_ready(&root, &ops2));
++        let ops3 = FallbackOps {
++            system: true,
++            fallback: false,
++            fallback_calls: std::sync::atomic::AtomicUsize::new(0),
++        };
++        assert!(check_repo_dns_ready(&root, &ops3));
++        assert_eq!(ops3.fallback_calls.load(std::sync::atomic::Ordering::SeqCst), 0);
++        let _ = fs::remove_dir_all(&root);
++    }
++}
+-- 
+2.56.1
+

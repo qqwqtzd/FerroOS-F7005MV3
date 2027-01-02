@@ -1,7 +1,7 @@
 From ea6d9ba0401ce0b8bd9a3f6245f7ab2165244864 Mon Sep 17 00:00:00 2001
 From: qqwqtzd <4132061+qqwqtzd@users.noreply.github.com>
 Date: Sat, 2 Jan 2027 03:44:39 +0800
-Subject: [PATCH 03/44] ci: add zte-f7005mv3 target to the multi-platform build
+Subject: [PATCH 03/45] ci: add zte-f7005mv3 target to the multi-platform build
  matrix
 
 ---

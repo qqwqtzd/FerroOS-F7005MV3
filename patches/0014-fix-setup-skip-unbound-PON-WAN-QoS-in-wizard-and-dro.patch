@@ -1,7 +1,7 @@
 From 50bc5eb4fd99e5a7d8882397c8587ea1c7227730 Mon Sep 17 00:00:00 2001
 From: qqwqtzd <4132061+qqwqtzd@users.noreply.github.com>
 Date: Sat, 2 Jan 2027 03:59:40 +0800
-Subject: [PATCH 14/44] fix(setup): skip unbound PON WAN/QoS in wizard and drop
+Subject: [PATCH 14/45] fix(setup): skip unbound PON WAN/QoS in wizard and drop
  Wi-Fi step on wired-only boards
 
 ---

@@ -1,7 +1,7 @@
 From 464694f7fcc68a34620a5bf6f53c925aafeaf659 Mon Sep 17 00:00:00 2001
 From: qqwqtzd <4132061+qqwqtzd@users.noreply.github.com>
 Date: Sat, 2 Jan 2027 03:44:39 +0800
-Subject: [PATCH 01/44] configs: add ferroos-f7005mv3.defconfig for ZTE ZXHN
+Subject: [PATCH 01/45] configs: add ferroos-f7005mv3.defconfig for ZTE ZXHN
  F7005MV3
 
 ---

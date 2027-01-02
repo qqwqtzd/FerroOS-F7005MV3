@@ -1,7 +1,7 @@
 From 2e5641196926ab07fd6ca261ff6626947d3efa68 Mon Sep 17 00:00:00 2001
 From: qqwqtzd <4132061+qqwqtzd@users.noreply.github.com>
 Date: Sat, 2 Jan 2027 04:06:07 +0800
-Subject: [PATCH 27/44] fix(web): wired-only capability guards, UI leftovers
+Subject: [PATCH 27/45] fix(web): wired-only capability guards, UI leftovers
  and navigation
 
 ---

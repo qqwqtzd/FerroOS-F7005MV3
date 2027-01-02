@@ -1,7 +1,7 @@
 From c74929862083e3d7d4c967388101e67fdd61323c Mon Sep 17 00:00:00 2001
 From: qqwqtzd <4132061+qqwqtzd@users.noreply.github.com>
 Date: Sat, 2 Jan 2027 04:00:55 +0800
-Subject: [PATCH 19/44] fix(pon): report waiting_o5 instead of stuck starting
+Subject: [PATCH 19/45] fix(pon): report waiting_o5 instead of stuck starting
  before first O5
 
 ---
