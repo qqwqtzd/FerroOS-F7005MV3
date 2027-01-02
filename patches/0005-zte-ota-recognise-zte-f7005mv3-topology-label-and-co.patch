@@ -1,8 +1,12 @@
-From 8f7993a6c9762c649b8ac24812a8e7b5eb050146 Mon Sep 17 00:00:00 2001
+From 7dcf5d97baecaafd4b1aff2aaeda6ccf20d7fa78 Mon Sep 17 00:00:00 2001
 From: qqwqtzd <4132061+qqwqtzd@users.noreply.github.com>
 Date: Sat, 2 Jan 2027 03:44:39 +0800
-Subject: [PATCH 5/40] zte-ota: recognise zte,f7005mv3 topology, label and  compat invariant
+Subject: [PATCH 05/44] zte-ota: recognise zte,f7005mv3 topology, label and
+ compat invariant
 
+---
+ .../zte/zte-rs/crates/zte-ota/src/board.rs    | 139 ++++++++++++++++++
+ 1 file changed, 139 insertions(+)
 
 diff --git a/package/zte/zte-rs/crates/zte-ota/src/board.rs b/package/zte/zte-rs/crates/zte-ota/src/board.rs
 index bdaac1b2..4ea57a06 100644

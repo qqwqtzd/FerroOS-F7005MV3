@@ -1,9 +1,14 @@
-From 705c695d58712c1eaf18b0f19f8a55ca33dbb2f6 Mon Sep 17 00:00:00 2001
+From b2f7e1e97aec31d1d9da595fe452defcccc1f41e Mon Sep 17 00:00:00 2001
 From: qqwqtzd <4132061+qqwqtzd@users.noreply.github.com>
 Date: Sat, 2 Jan 2027 03:45:09 +0800
-Subject: [PATCH 11/40] fix(zte-core): accept GN28L97 chip ID in GN28L96/97  BOSA binary calibration
+Subject: [PATCH 11/44] fix(zte-core): accept GN28L97 chip ID in GN28L96/97
  BOSA binary calibration
 
+---
+ .../crates/zte-pon-omci/src/calib_bin.rs      | 31 +++++++++--
+ .../zte-sqm-engine/src/pon_calibrate/i2c.rs   | 26 ++++++---
+ .../zte-rs/crates/zte-sqm-engine/src/tests.rs | 53 ++++++++++++++++++-
+ 3 files changed, 97 insertions(+), 13 deletions(-)
 
 diff --git a/package/zte/zte-rs/crates/zte-pon-omci/src/calib_bin.rs b/package/zte/zte-rs/crates/zte-pon-omci/src/calib_bin.rs
 index 722bacce..30351ba9 100644
@@ -104,7 +109,7 @@ index d290d989..ff41a14a 100644
  
  pub fn program_gn28l96_bin(
 diff --git a/package/zte/zte-rs/crates/zte-sqm-engine/src/tests.rs b/package/zte/zte-rs/crates/zte-sqm-engine/src/tests.rs
-index aeda3894..d2ea8b3e 100644
+index 2158252c..c89d4081 100644
 --- a/package/zte/zte-rs/crates/zte-sqm-engine/src/tests.rs
 +++ b/package/zte/zte-rs/crates/zte-sqm-engine/src/tests.rs
 @@ -1810,7 +1810,9 @@ fn gn28l96_wrong_or_missing_chip_id_never_programs_luts_even_with_force() {
@@ -118,10 +123,11 @@ index aeda3894..d2ea8b3e 100644
          let mut chip = MockBosaChip::new(true);
          chip.pages.entry(0xff).or_insert([0; 128])[..7].copy_from_slice(&id);
          assert!(program_gn28l96_bin(&mut chip, &blob, crc, true).is_err());
-@@ -2765,3 +2767,51 @@ fn test_single_reflector_spike_and_baseline_drift_immunity() {
-     assert_eq!(ctrl.cur_up, 36_800);
-     assert_eq!(ctrl.cur_down, 360_000);
+@@ -2903,3 +2905,52 @@ fn test_p1_split_stack_wan_family_selection_and_send_failure_immunity() {
+ 
+     let _ = std::fs::remove_dir_all(&tmp);
  }
++
 +
 +#[test]
 +fn test_gn28l97_chip_id_accepted_by_binary_programmer() {

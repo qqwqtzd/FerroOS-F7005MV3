@@ -1,14 +1,19 @@
-From e4578d5c769bc294e49f14f2db3bfe3fa9ce8c11 Mon Sep 17 00:00:00 2001
+From f7555828d066808c4f6200e0026ad47fe86dcb8a Mon Sep 17 00:00:00 2001
 From: qqwqtzd <4132061+qqwqtzd@users.noreply.github.com>
 Date: Sat, 2 Jan 2027 04:09:23 +0800
-Subject: [PATCH 32/40] fix(migrate,ops): preserve configs across upgrade,  port_mount on upgrade, F7005 ksmbd reload
+Subject: [PATCH 32/44] fix(migrate,ops): preserve configs across upgrade,
+ port_mount on upgrade, F7005 ksmbd reload
 
+---
+ package/zte/zte-rs/crates/ferro-migrate/src/steps.rs  | 2 +-
+ package/zte/zte-rs/crates/ferro-ops/src/blockmount.rs | 2 ++
+ 2 files changed, 3 insertions(+), 1 deletion(-)
 
 diff --git a/package/zte/zte-rs/crates/ferro-migrate/src/steps.rs b/package/zte/zte-rs/crates/ferro-migrate/src/steps.rs
-index 3bed7460..9cf3efa6 100644
+index d514b98d..924328ee 100644
 --- a/package/zte/zte-rs/crates/ferro-migrate/src/steps.rs
 +++ b/package/zte/zte-rs/crates/ferro-migrate/src/steps.rs
-@@ -167,7 +167,7 @@ pub fn step_s04_system_base_defaults(env: &Env, is_upgrade: bool) -> Result<(),
+@@ -161,7 +161,7 @@ pub fn step_s04_system_base_defaults(env: &Env, is_upgrade: bool) -> Result<(),
      {
          let _ = run_quiet("/usr/libexec/blockmount.sh", &["detect"]);
      }

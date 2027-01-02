@@ -1,8 +1,12 @@
-From a53a9f5c377060d14b42bda3257f3be5fb8913be Mon Sep 17 00:00:00 2001
+From 756d4cf7f42ff31183f1d0c06e3748e1504d0996 Mon Sep 17 00:00:00 2001
 From: qqwqtzd <4132061+qqwqtzd@users.noreply.github.com>
 Date: Sat, 2 Jan 2027 04:00:55 +0800
-Subject: [PATCH 20/40] fix(configs): enable kmod-usb-ledtrig-usbport for  F7005MV3 USB LEDs
+Subject: [PATCH 20/44] fix(configs): enable kmod-usb-ledtrig-usbport for
+ F7005MV3 USB LEDs
 
+---
+ configs/ferroos-f7005mv3.defconfig | 1 +
+ 1 file changed, 1 insertion(+)
 
 diff --git a/configs/ferroos-f7005mv3.defconfig b/configs/ferroos-f7005mv3.defconfig
 index 9214c995..71b3aa41 100644

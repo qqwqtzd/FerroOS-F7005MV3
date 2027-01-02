@@ -1,8 +1,22 @@
-From bde923a3c9e5fdee4aad354589f392517552ca24 Mon Sep 17 00:00:00 2001
+From 695086e7ddae1e4a49e8d2e11de38c5172f77991 Mon Sep 17 00:00:00 2001
 From: qqwqtzd <4132061+qqwqtzd@users.noreply.github.com>
 Date: Sat, 2 Jan 2027 04:09:23 +0800
-Subject: [PATCH 33/40] fix(upgrade,hotplug,board): preserve configs, F7005  image precheck, LED/NTP/iface/ksmbd fixes
+Subject: [PATCH 33/44] fix(upgrade,hotplug,board): preserve configs, F7005
+ image precheck, LED/NTP/iface/ksmbd fixes
 
+---
+ configs/ferroos-f7005mv3.defconfig            |  2 +-
+ .../etc/hotplug.d/iface/98-ferro-pkg-restore  |  2 +-
+ .../etc/hotplug.d/ntp/98-ferro-pkg-restore    |  2 +-
+ .../zte/zte-pon-tools/files/zte-pon-mac.init  |  2 +-
+ package/zte/zte-pon-tools/files/zte-pond.init | 14 +++--
+ .../zte/base-files/lib/upgrade/platform.sh    | 59 ++++++++++++++++++-
+ .../base-files/etc/board.d/05_compat-version  |  6 +-
+ .../etc/hotplug.d/net/20-zte-led-netdev       |  1 -
+ .../base-files/lib/functions/zwrt-ksmbd.sh    |  2 +-
+ .../lib/preinit/01_zte_preinit.conf           |  2 +-
+ .../base-files/lib/upgrade/keep.d/ferroos     |  8 +++
+ 11 files changed, 86 insertions(+), 14 deletions(-)
 
 diff --git a/configs/ferroos-f7005mv3.defconfig b/configs/ferroos-f7005mv3.defconfig
 index 5c764b09..89c4a895 100644
@@ -57,12 +71,12 @@ index 132d1e23..816eb7fc 100755
  	return 0
  }
 diff --git a/package/zte/zte-pon-tools/files/zte-pond.init b/package/zte/zte-pon-tools/files/zte-pond.init
-index 6077dd1c..c60b69d3 100755
+index a7111ec7..71617739 100755
 --- a/package/zte/zte-pon-tools/files/zte-pond.init
 +++ b/package/zte/zte-pon-tools/files/zte-pond.init
-@@ -9,10 +9,13 @@ PROG=/usr/sbin/zte-pond
- 
- start_service() {
+@@ -12,10 +12,13 @@ start_service() {
+ 	# prepare-start acquires MgrLock inside without calling back into zte-pond.init;
+ 	# zte-pon-mgr always releases MgrLock before invoking /etc/init.d/zte-pond.
  	if [ "${ZTE_PON_ALREADY_APPLIED:-0}" != "1" ] && [ -x /usr/sbin/zte-pon-mgr ]; then
 -		local rc=0
 -		/usr/sbin/zte-pon-mgr prepare-start >/dev/null 2>&1 || rc=$?
@@ -77,7 +91,7 @@ index 6077dd1c..c60b69d3 100755
  	fi
  
  	mkdir -p /var/run
-@@ -27,6 +30,9 @@ start_service() {
+@@ -30,6 +33,9 @@ start_service() {
  reload_service() {
  	if [ -x /usr/sbin/zte-pon-mgr ]; then
  		/usr/sbin/zte-pon-mgr apply >/dev/null 2>&1
@@ -87,7 +101,7 @@ index 6077dd1c..c60b69d3 100755
  	else
  		restart
  	fi
-@@ -34,7 +40,7 @@ reload_service() {
+@@ -37,7 +43,7 @@ reload_service() {
  
  service_triggers() {
  	if [ -x /usr/sbin/zte-pon-mgr ]; then

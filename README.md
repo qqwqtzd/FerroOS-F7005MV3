@@ -39,21 +39,21 @@
 
 | 项 | 状态 |
 | --- | --- |
-| 上游基线 | `v7.0.2`（FerroOS 6.6.0，commit `bb51fbce`）；补丁栈 **44 个**，`scripts/validate-patches.sh v7.0.2` 重放通过 |
+| 上游基线 | `v7.0.3`（FerroOS 6.6.0，commit `ecbe40b2`）；补丁栈 **44 个**，`scripts/validate-patches.sh v7.0.3` 重放通过 |
 | 最新 release | `f7005mv3-v7.0.2`（build `a9e8c4ba48c97119179fd6dd3cedb232b7aab815`，2027-01-02；OTA `release_sequence=702`；签名清单 + 滚动 `ota` 通道） |
 | 实机 OTA 升级 | ✅ v6.3.1（39 补丁）→ v7.0.2（40 补丁）`--keep-config` OTA 已验证（2027-01-02，重启约 75 s，`/etc/zwrt_build` 一致，配置/静态租约/路由全部保留） |
 | 实机刷入（bootweb，5 分区布局） | ✅ 已验证（2026-12-31） |
 | Web / SSH / 首次设密码（shadow 工具） | ✅ 已验证（v7 重写后的新 Web UI） |
 | PON 校准（GN28L97B） | ✅ `calib_status=applied`；O5 注册 / OMCI / PPPoE（IPv4+IPv6）/ DDM 已在实机验证 |
 | 纯有线 UI（隐藏 Wi‑Fi / FTTR） | ✅ 0013 / 0014 / 0022 / 0027 / 0029 已按 v7 新模块重新落位；`/api/capabilities` 返回无 Wi‑Fi / 无 FTTR |
-| 固件更新（Web 上传 / 在线 OTA / sysupgrade） | ✅ 0016 / 0017 / 0024 已并入；0041 起 OTA 以 `build_id` 判重（修掉 tag 版本号与固件内部 `zwrt_version` 错位导致的「永远提示有更新」）；0041–0044 待下一上游 tag 构建生效 |
+| 固件更新（Web 上传 / 在线 OTA / sysupgrade） | ✅ 0016 / 0017 / 0024 已并入；0041 起 OTA 以 `build_id` 判重（修掉 tag 版本号与固件内部 `zwrt_version` 错位导致的「永远提示有更新」）；0041–0044 已并入 v7.0.3 补丁栈，待新构建发布 |
 | 网络 / 硬件卸载 | ✅ NPU 硬件 NAT 卸载（`offload_summary error=0`、ZCAM 5120/5120）、SQM-NPU autorate 1250M/60M、双核 IRQ 隔离（`packet_steering=0`） |
 | 散热 / 频率 | ✅ 无风扇默认 `schedutil 500–1000 MHz`（0035 / 0038 + 0042 修掉旧标记遗留的 `performance/688128` 设备）；thermal trips 75/82/88/100 ℃ |
 | 电源管理 | ✅ 0044：LAN EEE / 2.5G→1G 降速开机自动对账（修复「配置为关但 lan1 EEE 实际开启」与降速重启丢失） |
 | LAN 2.5G / USB 3.0+2.0 / LED | ✅ 面板灯光开关已验证（0021/0023），USB LED 触发器已加载（0020）；2.5G / USB 存储等硬件项待接线复验 |
 | 自动构建 | ✅ cron `23 */6 * * *` 自动跟随上游最新 stable（不 pin tag）；冲突在编译前停止并指明补丁文件 |
 
-> 说明：`f7005mv3-v7.0.2` 构建（`a9e8c4b`）含 40 补丁；0041–0044 已合入 `main`，将在上游下一个 tag 的自动构建中进入固件。
+> 说明：`f7005mv3-v7.0.2` 构建（`a9e8c4b`）含 40 补丁；补丁栈已 rebase 到上游 `v7.0.3`（44 补丁，含 0041–0044），待新构建发布并 OTA 验证。
 > 最新改动见 `git log --oneline -20`；问题反馈请开 [GitHub Issue](https://github.com/qqwqtzd/FerroOS-F7005MV3/issues)。
 
 ## 适用机型与严禁互刷
@@ -102,8 +102,8 @@
 | `0044` | 省电策略开机对账：`ferro_power_save` 的 LAN EEE / 2.5G→1G 降速此前只在配置变更时下发（`eee_changed`/`cap_changed`）→ 重启后 PHY 回到默认（EEE 开、2.5G 广告），出现「配置关但 lan1 EEE 实际开」与降速设置丢失；新增 `reconcile_lan_power_save_on_boot()` 在 `ferro-apid` 启动时按已存策略对账（仅在现状不一致时调 ethtool） |
 
 > 每条补丁的根因与验证写在 `patches/*.patch` 的提交正文里，`git log --oneline` 可看全貌。
-> 补丁基于上游 tag `v7.0.2` 用 `git format-patch` 生成，`scripts/validate-patches.sh` 负责重放验证。
-> 2027-01-02 已从 v6.3.1 基线 rebase 到 v7.0.2（v7 重写了 Web UI，0013/0016/0022/0027/0029/0036/0039 的前端改动已按 v7 模块重新落位）。
+> 补丁基于上游 tag `v7.0.3` 用 `git format-patch` 生成，`scripts/validate-patches.sh` 负责重放验证。
+> 2027-01-02 已从 v7.0.2 基线 rebase 到 v7.0.3（v7.0.3 重写 Web UI 并内置 `lib/caps.js` 能力门控，0013/0016/0022/0027/0029/0036/0039 的前端改动已按 v7.0.3 新模块重新落位，已被上游覆盖的 hunk 丢弃）。
 
 ## OTA 在线升级
 
@@ -139,10 +139,10 @@ Workflow：[`.github/workflows/sync-and-build.yml`](.github/workflows/sync-and-b
 ```sh
 # 手动触发（force=true 重编同版本；skip_build=true 只验证补丁）
 gh workflow run sync-and-build.yml -R qqwqtzd/FerroOS-F7005MV3 --ref main \
-  -f upstream_tag=v7.0.2 -f force=true -f skip_build=false
+  -f upstream_tag=v7.0.3 -f force=true -f skip_build=false
 
 # 本地验证补丁能干净应用到上游 tag
-sh scripts/validate-patches.sh v7.0.2
+sh scripts/validate-patches.sh v7.0.3
 
 # 相关 Rust 测试（离线、零外部 crate）
 cd upstream/package/zte/zte-rs && cargo test --offline --locked \
@@ -152,7 +152,7 @@ cd upstream/package/zte/zte-rs && cargo test --offline --locked \
 ## 仓库结构
 
 ```text
-patches/            44 个 git-format-patch 补丁（基于上游 v7.0.2）
+patches/            44 个 git-format-patch 补丁（基于上游 v7.0.3）
 scripts/            validate-patches.sh（补丁重放验证）· ota_keygen.py（OTA 密钥生成）
 ota/                release-current.pub（OTA 公钥，指纹 14c87e468acc0f5f）
 .github/workflows/  sync-and-build.yml（跟随上游构建 + OTA 发布）
@@ -167,9 +167,9 @@ PLAN.md             可行性研究 / 缺口清单 / 刷机路线 / OTA 方案
 - 改动走**分支 + PR**（`fix/xxx`、`docs/xxx`），不直接推 `main`；不 force‑push 已发布分支。
 - commit 使用 GitHub 身份（`qqwqtzd <4132061+qqwqtzd@users.noreply.github.com>`）与 Conventional Commits
   （如 `fix(pon): …`），正文写根因与验证。
-- 改补丁后必须 `sh scripts/validate-patches.sh v7.0.2` 通过，并跑相关 Rust / Python 测试。
+- 改补丁后必须 `sh scripts/validate-patches.sh v7.0.3` 通过，并跑相关 Rust / Python 测试。
 - 不提交任何 secret、私钥、真实 SN / MAC / LOID；Issue / PR 里的日志先脱敏。
-- 上游 PR：fork [Heroicus/FerroOS](https://github.com/Heroicus/FerroOS)，从 `v7.0.2` 建 `port/f7005mv3`，
+- 上游 PR：fork [Heroicus/FerroOS](https://github.com/Heroicus/FerroOS)，从 `v7.0.3` 建 `port/f7005mv3`，
   `git am -3 patches/*.patch`，引用 [issue #8](https://github.com/Heroicus/FerroOS/issues/8)（详见 [docs/UPSTREAM_PR.md](docs/UPSTREAM_PR.md)）。
 
 ## 文档索引

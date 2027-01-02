@@ -1,8 +1,15 @@
-From 7c6326ccb45ad58bd951779a205a4a0a1ab29143 Mon Sep 17 00:00:00 2001
+From c52199a98a03b6f1f741a24a025447b6aad54422 Mon Sep 17 00:00:00 2001
 From: qqwqtzd <4132061+qqwqtzd@users.noreply.github.com>
 Date: Sat, 2 Jan 2027 03:44:40 +0800
-Subject: [PATCH 9/40] docs: add ZTE ZXHN F7005MV3 to the support matrix and  install guide
+Subject: [PATCH 09/44] docs: add ZTE ZXHN F7005MV3 to the support matrix and
+ install guide
 
+---
+ README-FERROOS.md           |   9 +-
+ docs/F7005MV3_INSTALL_ZH.md | 164 ++++++++++++++++++++++++++++++++++++
+ docs/SUPPORTED_DEVICES.md   |   5 +-
+ 3 files changed, 172 insertions(+), 6 deletions(-)
+ create mode 100644 docs/F7005MV3_INSTALL_ZH.md
 
 diff --git a/README-FERROOS.md b/README-FERROOS.md
 index 05e3e84b..f55d538b 100644

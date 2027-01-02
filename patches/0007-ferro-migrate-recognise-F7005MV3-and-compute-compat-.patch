@@ -1,14 +1,20 @@
-From 2dd781bb5ac9d02336cca3fbca84ce5079656660 Mon Sep 17 00:00:00 2001
+From 13329b9922ae0a263e562d22375544899a23cbb5 Mon Sep 17 00:00:00 2001
 From: qqwqtzd <4132061+qqwqtzd@users.noreply.github.com>
 Date: Sat, 2 Jan 2027 03:44:40 +0800
-Subject: [PATCH 7/40] ferro-migrate: recognise F7005MV3 and compute compat  1.0 from 233 MiB UBI
+Subject: [PATCH 07/44] ferro-migrate: recognise F7005MV3 and compute compat
+ 1.0 from 233 MiB UBI
 
+---
+ .../zte-rs/crates/ferro-migrate/src/early.rs  | 10 +++
+ .../zte-rs/crates/ferro-migrate/src/env.rs    | 16 +++-
+ .../zte-rs/crates/ferro-migrate/src/tests.rs  | 83 +++++++++++++++++++
+ 3 files changed, 108 insertions(+), 1 deletion(-)
 
 diff --git a/package/zte/zte-rs/crates/ferro-migrate/src/early.rs b/package/zte/zte-rs/crates/ferro-migrate/src/early.rs
-index 90ba0a84..c45ad284 100644
+index 0928b887..89c996f4 100644
 --- a/package/zte/zte-rs/crates/ferro-migrate/src/early.rs
 +++ b/package/zte/zte-rs/crates/ferro-migrate/src/early.rs
-@@ -527,6 +527,7 @@ pub fn compute_compat_version(env: &Env) -> Option<&'static str> {
+@@ -523,6 +523,7 @@ pub fn compute_compat_version(env: &Env) -> Option<&'static str> {
      let mtd = env.read_to_string("/proc/mtd").unwrap_or_default();
      let mut has_ubi_1c00 = false;
      let mut has_ubi_0e60 = false;
@@ -16,7 +22,7 @@ index 90ba0a84..c45ad284 100644
      let mut has_rescue_0100 = false;
      let mut has_any_ubi = false;
  
-@@ -552,6 +553,8 @@ pub fn compute_compat_version(env: &Env) -> Option<&'static str> {
+@@ -548,6 +549,8 @@ pub fn compute_compat_version(env: &Env) -> Option<&'static str> {
                  has_ubi_1c00 = true;
              } else if size_hex.eq_ignore_ascii_case("0e600000") {
                  has_ubi_0e60 = true;
@@ -25,7 +31,7 @@ index 90ba0a84..c45ad284 100644
              }
          } else if trimmed.ends_with("\"rescue\"") && size_hex.eq_ignore_ascii_case("01000000") {
              has_rescue_0100 = true;
-@@ -572,6 +575,13 @@ pub fn compute_compat_version(env: &Env) -> Option<&'static str> {
+@@ -568,6 +571,13 @@ pub fn compute_compat_version(env: &Env) -> Option<&'static str> {
              None
          };
      }
@@ -40,7 +46,7 @@ index 90ba0a84..c45ad284 100644
      if has_ubi_1c00 && has_rescue_0100 {
          Some("3.0")
 diff --git a/package/zte/zte-rs/crates/ferro-migrate/src/env.rs b/package/zte/zte-rs/crates/ferro-migrate/src/env.rs
-index b2896c50..6406e366 100644
+index 82e60400..b442aead 100644
 --- a/package/zte/zte-rs/crates/ferro-migrate/src/env.rs
 +++ b/package/zte/zte-rs/crates/ferro-migrate/src/env.rs
 @@ -37,6 +37,8 @@ pub const G7715V5_BOARDS: &[&str] = &[
@@ -52,7 +58,7 @@ index b2896c50..6406e366 100644
  pub const SR1010_BOARDS: &[&str] = &["zte,zx279133-sr1010", "zte,zx279133-sr1010-max"];
  
  pub const BPI_R4_BOARDS: &[&str] = &[
-@@ -257,11 +259,23 @@ impl Env {
+@@ -267,11 +269,23 @@ impl Env {
              .any(|c| F7015TV3_BOARDS.contains(&c.as_str()))
      }
  
@@ -78,10 +84,10 @@ index b2896c50..6406e366 100644
      }
  
 diff --git a/package/zte/zte-rs/crates/ferro-migrate/src/tests.rs b/package/zte/zte-rs/crates/ferro-migrate/src/tests.rs
-index 659cef45..8cfcb56d 100644
+index dd9653bf..6468f151 100644
 --- a/package/zte/zte-rs/crates/ferro-migrate/src/tests.rs
 +++ b/package/zte/zte-rs/crates/ferro-migrate/src/tests.rs
-@@ -1701,6 +1701,89 @@ mtd4: 0e600000 00020000 \"ubi\"
+@@ -1703,6 +1703,89 @@ mtd4: 0e600000 00020000 \"ubi\"
      assert!(!root.join("/etc/config/wireless").exists());
  }
  

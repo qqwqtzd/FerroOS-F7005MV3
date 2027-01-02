@@ -1,14 +1,23 @@
-From 9f585c3cd9ce9fb07044279f578399e340296a39 Mon Sep 17 00:00:00 2001
+From 79fedb6f20d2b3677c720065f0ab82fca40daa05 Mon Sep 17 00:00:00 2001
 From: qqwqtzd <4132061+qqwqtzd@users.noreply.github.com>
 Date: Sat, 2 Jan 2027 04:01:28 +0800
-Subject: [PATCH 24/40] fix(ota,upgrade): secure staging paths, FIT/UBI guards,  upgrade error handling
+Subject: [PATCH 24/44] fix(ota,upgrade): secure staging paths, FIT/UBI guards,
+ upgrade error handling
 
+---
+ .../src/domains_ops/system/general.rs         | 18 ++++--
+ .../ferro-apid/src/domains_ops/system/ota.rs  | 54 +++++++++++++-----
+ .../src/domains_ops/system/tests.rs           |  1 +
+ .../zte-rs/crates/ferro-apid/src/server.rs    |  9 ++-
+ .../zte/base-files/lib/upgrade/platform.sh    | 56 ++++++++++++++-----
+ .../lib/preinit/05_zte_ubi_overlay_prepare    |  2 +-
+ 6 files changed, 102 insertions(+), 38 deletions(-)
 
 diff --git a/package/zte/zte-rs/crates/ferro-apid/src/domains_ops/system/general.rs b/package/zte/zte-rs/crates/ferro-apid/src/domains_ops/system/general.rs
-index 4c893b59..fbdd3be8 100644
+index a5d21fee..e88af1c3 100644
 --- a/package/zte/zte-rs/crates/ferro-apid/src/domains_ops/system/general.rs
 +++ b/package/zte/zte-rs/crates/ferro-apid/src/domains_ops/system/general.rs
-@@ -1263,9 +1263,12 @@ fn strip_klog_level_prefixes(raw: &str) -> String {
+@@ -1270,9 +1270,12 @@ fn strip_klog_level_prefixes(raw: &str) -> String {
              out.push('\n');
          }
          let stripped = if let Some(after_lt) = line.strip_prefix('<') {
@@ -24,7 +33,7 @@ index 4c893b59..fbdd3be8 100644
                      &after_lt[gt_pos + 1..]
                  } else {
                      line
-@@ -1345,7 +1348,7 @@ pub fn handle_system_logs(
+@@ -1352,7 +1355,7 @@ pub fn handle_system_logs(
              let cmd_res = if is_dmesg {
                  crate::live_hw::run_cmd_capture_timeout("dmesg", &[], 3000)
              } else {
@@ -33,7 +42,7 @@ index 4c893b59..fbdd3be8 100644
              };
              if let Ok((0, out, _)) = cmd_res {
                  if !out.trim().is_empty() {
-@@ -1371,17 +1374,20 @@ pub fn handle_system_logs(
+@@ -1378,17 +1381,20 @@ pub fn handle_system_logs(
              }
          }
      }
@@ -178,10 +187,10 @@ index 1dbda1d5..e2450dc3 100644
      let mut kernel = vec![0u8; 4096];
      kernel[..4].copy_from_slice(&[0xd0, 0x0d, 0xfe, 0xed]);
 diff --git a/package/zte/zte-rs/crates/ferro-apid/src/server.rs b/package/zte/zte-rs/crates/ferro-apid/src/server.rs
-index 02f870df..dba67018 100644
+index c97280dd..49fa8808 100644
 --- a/package/zte/zte-rs/crates/ferro-apid/src/server.rs
 +++ b/package/zte/zte-rs/crates/ferro-apid/src/server.rs
-@@ -3361,9 +3361,12 @@ fn dispatch_rest(
+@@ -3408,9 +3408,12 @@ fn dispatch_rest(
              handle_system_general_post(req, &shared.tx_state_dir, &board, req_id)
          }
          ("GET", "/api/system/services") => handle_system_services_get(sysroot, &board),

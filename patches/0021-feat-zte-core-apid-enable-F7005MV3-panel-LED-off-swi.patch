@@ -1,8 +1,14 @@
-From 6bce4b962a3f4804d71059f68620bd3388943535 Mon Sep 17 00:00:00 2001
+From 7c8d695fd5b499ccffabe3136c547ca78dfd084e Mon Sep 17 00:00:00 2001
 From: qqwqtzd <4132061+qqwqtzd@users.noreply.github.com>
 Date: Sat, 2 Jan 2027 04:00:55 +0800
-Subject: [PATCH 21/40] feat(zte-core,apid): enable F7005MV3 panel LED off  switch
+Subject: [PATCH 21/44] feat(zte-core,apid): enable F7005MV3 panel LED off
+ switch
 
+---
+ package/zte/zte-core/files/etc/init.d/ferro-led              | 2 +-
+ .../zte-rs/crates/ferro-apid/src/domains_ops/system/tests.rs | 5 +++++
+ package/zte/zte-rs/crates/ferro-apid/src/snapshot.rs         | 2 +-
+ 3 files changed, 7 insertions(+), 2 deletions(-)
 
 diff --git a/package/zte/zte-core/files/etc/init.d/ferro-led b/package/zte/zte-core/files/etc/init.d/ferro-led
 index 15c11f45..eb78dc3c 100755
@@ -34,10 +40,10 @@ index c09b0bb5..1dbda1d5 100644
      for body in [r#"{"action":"set_led"}"#, r#"{"action":"set_led","enabled":"false"}"#,
          r#"{"action":"set_led","enabled":3}"#] {
 diff --git a/package/zte/zte-rs/crates/ferro-apid/src/snapshot.rs b/package/zte/zte-rs/crates/ferro-apid/src/snapshot.rs
-index 48f31c6d..cd0a6e09 100644
+index 5535e66f..3adcc42e 100644
 --- a/package/zte/zte-rs/crates/ferro-apid/src/snapshot.rs
 +++ b/package/zte/zte-rs/crates/ferro-apid/src/snapshot.rs
-@@ -1628,7 +1628,7 @@ impl BoardCapabilities {
+@@ -1863,7 +1863,7 @@ impl BoardCapabilities {
              has_sfp_combo: false,
              has_usb: true,
              has_fxs: false,

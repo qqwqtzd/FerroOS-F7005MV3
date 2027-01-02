@@ -1,87 +1,73 @@
-From ec9c7b1e354f2c3eb9e1e41fc40232df809f5556 Mon Sep 17 00:00:00 2001
+From dd7f49378cb023d9597e4391c35c9c9c7575f820 Mon Sep 17 00:00:00 2001
 From: qqwqtzd <4132061+qqwqtzd@users.noreply.github.com>
 Date: Sat, 2 Jan 2027 04:09:49 +0800
-Subject: [PATCH 38/40] fix(setup): board-guard G100 lowlat daemon in wizard,  board-aware texts, widen R12 migration
+Subject: [PATCH 38/44] fix(setup): board-guard G100 lowlat daemon in wizard,
+ board-aware texts, widen R12 migration
 
+---
+ .../ferro-apid/src/setup_wizard/optimize.rs   | 19 +++++--
+ .../crates/ferro-migrate/src/reconcile.rs     | 28 +++++++--
+ .../zte-rs/crates/ferro-migrate/src/tests.rs  | 57 +++++++++++++++++++
+ .../zte/zte-rs/crates/zte-hal/src/boards.rs   |  4 +-
+ 4 files changed, 96 insertions(+), 12 deletions(-)
 
-diff --git a/package/zte/zte-rs/crates/ferro-apid/src/setup_wizard/audit.rs b/package/zte/zte-rs/crates/ferro-apid/src/setup_wizard/audit.rs
-index a4508037..ad160abc 100644
---- a/package/zte/zte-rs/crates/ferro-apid/src/setup_wizard/audit.rs
-+++ b/package/zte/zte-rs/crates/ferro-apid/src/setup_wizard/audit.rs
-@@ -157,9 +157,15 @@ pub(super) fn evaluate_audit_for_board(
-             title: "双核硬件中断隔离与 CPU 调度",
-             status,
-             current: cur_desc,
--            recommended: format!(
--                "保持 packet_steering=0（CPU0 管有线/PON/WOE，{irq_dst}隔离），配合 g100s-lowlat 与 CPU 满速 (performance @ 1200 MHz)"
--            ),
-+            recommended: if board.has_wifi {
-+                format!(
-+                    "保持 packet_steering=0（CPU0 管有线/PON/WOE，{irq_dst}隔离），配合 g100s-lowlat 与 CPU 满速 (performance @ 1200 MHz)"
-+                )
-+            } else {
-+                format!(
-+                    "保持 packet_steering=0（CPU0 管有线/PON，{irq_dst}隔离）；纯有线无风扇机型配合 schedutil (500–1000 MHz) 降低空载发热"
-+                )
-+            },
-             impact: "在 ZX279133 硬件卸载架构下，关闭软件 RPS 走硬件双核 IRQ 隔离可避免跨核抖动与锁竞争，降低延迟并稳住满速".to_string(),
-             auto_fixable: true,
-             points: pts,
 diff --git a/package/zte/zte-rs/crates/ferro-apid/src/setup_wizard/optimize.rs b/package/zte/zte-rs/crates/ferro-apid/src/setup_wizard/optimize.rs
-index 9e551ec6..cb052c67 100644
+index 36a678cd..2702ca63 100644
 --- a/package/zte/zte-rs/crates/ferro-apid/src/setup_wizard/optimize.rs
 +++ b/package/zte/zte-rs/crates/ferro-apid/src/setup_wizard/optimize.rs
-@@ -944,8 +944,12 @@ pub fn handle_setup_optimize(
-                     need_network_reload = true;
-                 }
+@@ -995,8 +995,12 @@ pub fn handle_setup_optimize(
+                         need_network_reload = true;
+                     }
  
--                // Ensure `g100s-lowlat` IRQ isolation daemon is enabled/started if installed
--                if Path::new("/etc/init.d/g100s-lowlat").exists() {
-+                // Ensure `g100s-lowlat` IRQ isolation daemon is enabled/started if installed.
-+                // The supervisor is designed for G100-class boards with the ZX279201
-+                // companion switch / MT7993 Wi-Fi 7 (mirrors ferro-migrate reconcile_r10's
-+                // has_zx279201_conduit() guard): on wired-only boards such as the fanless
-+                // F7005MV3 it must not be enabled at boot.
-+                if board.has_wifi && Path::new("/etc/init.d/g100s-lowlat").exists() {
-                     let _ = crate::live_hw::run_cmd_capture_timeout(
-                         "/etc/init.d/g100s-lowlat",
-                         &["enable"],
-@@ -1007,13 +1011,16 @@ pub fn handle_setup_optimize(
-             projected.steering_flows = 0;
-             projected.cpu_governor = cpu_gov.to_string();
-             projected.cpu_max_khz = Some(cpu_max_khz);
--            projected.lowlat_stopped = false;
-+            // On wired-only boards the supervisor is kept disabled (see R10), so the
-+            // post-apply projection must not claim it is running there.
-+            projected.lowlat_stopped = !board.has_wifi;
+-                    // Ensure `g100s-lowlat` IRQ isolation daemon is enabled/started if installed
+-                    if Path::new("/etc/init.d/g100s-lowlat").exists() {
++                    // Ensure `g100s-lowlat` IRQ isolation daemon is enabled/started if installed.
++                    // The supervisor is designed for G100-class boards with the ZX279201
++                    // companion switch / MT7993 Wi-Fi 7 (mirrors ferro-migrate reconcile_r10's
++                    // has_zx279201_conduit() guard): on wired-only boards such as the fanless
++                    // F7005MV3 it must not be enabled at boot.
++                    if board.has_wifi && Path::new("/etc/init.d/g100s-lowlat").exists() {
+                         let _ = crate::live_hw::run_cmd_capture_timeout(
+                             "/etc/init.d/g100s-lowlat",
+                             &["enable"],
+@@ -1060,8 +1064,11 @@ pub fn handle_setup_optimize(
+                 projected.steering_flows = 0;
+                 projected.cpu_governor = cpu_gov.to_string();
+                 projected.cpu_max_khz = Some(cpu_max_khz);
+-                projected.lowlat_stopped = false;
++                // On wired-only boards the supervisor is kept disabled (see R10), so the
++                // post-apply projection must not claim it is running there.
++                projected.lowlat_stopped = !board.has_wifi;
+             }
 +            let lowlat_note = if board.has_wifi { "、g100s-lowlat" } else { "" };
              steps.push(OptimizeStep {
                  id: "hw_offload",
-                 title: "NPU 硬件卸载与双核中断隔离",
+                 title: if want_hw_offload {
+@@ -1072,7 +1079,7 @@ pub fn handle_setup_optimize(
                  status: "applied",
-                 detail: format!(
--                    "已开启软件+NPU 硬件 NAT 卸载与 SYN 防护，保持双核硬件 IRQ 隔离 (packet_steering=0)、g100s-lowlat 与 CPU 策略 ({cpu_gov} @ {} MHz)",
-+                    "已开启软件+NPU 硬件 NAT 卸载与 SYN 防护，保持双核硬件 IRQ 隔离 (packet_steering=0){lowlat_note}与 CPU 策略 ({cpu_gov} @ {} MHz)",
-                     cpu_max_khz / 1000
-                 ),
-             });
-@@ -1119,8 +1126,9 @@ pub fn handle_setup_optimize(
+                 detail: if is_zte {
+                     format!(
+-                        "已开启软件+NPU 硬件 NAT 卸载与 SYN 防护，保持双核硬件 IRQ 隔离 (packet_steering=0)、g100s-lowlat 与 CPU 策略 ({cpu_gov} @ {} MHz)",
++                        "已开启软件+NPU 硬件 NAT 卸载与 SYN 防护，保持双核硬件 IRQ 隔离 (packet_steering=0){lowlat_note}与 CPU 策略 ({cpu_gov} @ {} MHz)",
+                         cpu_max_khz / 1000
+                     )
+                 } else if want_hw_offload {
+@@ -1172,7 +1179,9 @@ pub fn handle_setup_optimize(
                      }
                  }
  
--                // Apply AQL via zte-lowlat
--                if Path::new("/usr/sbin/zte-lowlat").exists() {
+-                if board.is_zte() && Path::new("/usr/sbin/zte-lowlat").exists() {
 +                // Apply AQL via zte-lowlat. AQL targets Wi-Fi 7 queuing; wired-only
 +                // boards (F7005MV3) have no Wi-Fi queue to tune, so skip it there.
-+                if board.has_wifi && Path::new("/usr/sbin/zte-lowlat").exists() {
++                if board.is_zte() && board.has_wifi && Path::new("/usr/sbin/zte-lowlat").exists() {
                      run_reload_sync("/usr/sbin/zte-lowlat", &["set-aql", target_aql], 5000)?;
                  }
  
 diff --git a/package/zte/zte-rs/crates/ferro-migrate/src/reconcile.rs b/package/zte/zte-rs/crates/ferro-migrate/src/reconcile.rs
-index 889a4eac..e5212dbd 100644
+index b910da59..9c9910c6 100644
 --- a/package/zte/zte-rs/crates/ferro-migrate/src/reconcile.rs
 +++ b/package/zte/zte-rs/crates/ferro-migrate/src/reconcile.rs
-@@ -1223,14 +1223,27 @@ pub fn reconcile_r9_leds(env: &Env) -> Result<bool, String> {
+@@ -1403,14 +1403,27 @@ pub fn reconcile_r9_leds(env: &Env) -> Result<bool, String> {
          .map_err(|e| format!("R9 commit system failed: {e}"))
  }
  
@@ -114,7 +100,7 @@ index 889a4eac..e5212dbd 100644
      }
  }
  
-@@ -1394,7 +1407,10 @@ pub fn reconcile_r12_f7005_cpufreq_default(env: &Env) -> Result<bool, String> {
+@@ -1672,7 +1685,10 @@ pub fn reconcile_r12_f7005_cpufreq_default(env: &Env) -> Result<bool, String> {
      let gov = cf.get("@cpufreq[0]", "governor").unwrap_or("");
      let min = cf.get("@cpufreq[0]", "minfreq").unwrap_or("");
      let max = cf.get("@cpufreq[0]", "maxfreq").unwrap_or("");
@@ -127,10 +113,10 @@ index 889a4eac..e5212dbd 100644
          cf.set("@cpufreq[0]", "minfreq", "500000");
          cf.set("@cpufreq[0]", "maxfreq", "1000000");
 diff --git a/package/zte/zte-rs/crates/ferro-migrate/src/tests.rs b/package/zte/zte-rs/crates/ferro-migrate/src/tests.rs
-index af69364a..adb46f34 100644
+index 6f6ff91b..552b14df 100644
 --- a/package/zte/zte-rs/crates/ferro-migrate/src/tests.rs
 +++ b/package/zte/zte-rs/crates/ferro-migrate/src/tests.rs
-@@ -1857,6 +1857,63 @@ mtd4: 0e900000 00020000 \"ubi\"
+@@ -1859,6 +1859,63 @@ mtd4: 0e900000 00020000 \"ubi\"
      assert_eq!(cf3.get("@cpufreq[0]", "maxfreq"), Some("1200000"));
      assert_eq!(cf3.get("@cpufreq[0]", "f7005_schedutil_default"), None);
      let _ = fs::remove_dir_all(root3.path());

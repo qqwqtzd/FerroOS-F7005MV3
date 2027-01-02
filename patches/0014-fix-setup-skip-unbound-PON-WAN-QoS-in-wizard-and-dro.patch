@@ -1,15 +1,19 @@
-From 463a69cc1f37d7d6411b094b3cbbcf48a67258d8 Mon Sep 17 00:00:00 2001
+From 50bc5eb4fd99e5a7d8882397c8587ea1c7227730 Mon Sep 17 00:00:00 2001
 From: qqwqtzd <4132061+qqwqtzd@users.noreply.github.com>
 Date: Sat, 2 Jan 2027 03:59:40 +0800
-Subject: [PATCH 14/40] fix(setup): skip unbound PON WAN/QoS in wizard and drop  Wi-Fi step on wired-only boards
+Subject: [PATCH 14/44] fix(setup): skip unbound PON WAN/QoS in wizard and drop
  Wi-Fi step on wired-only boards
 
+---
+ .../ferro-apid/src/setup_wizard/optimize.rs   | 55 +++++++++++++++----
+ .../ferro-apid/src/setup_wizard/tests.rs      | 30 +++++++++-
+ 2 files changed, 72 insertions(+), 13 deletions(-)
 
 diff --git a/package/zte/zte-rs/crates/ferro-apid/src/setup_wizard/optimize.rs b/package/zte/zte-rs/crates/ferro-apid/src/setup_wizard/optimize.rs
-index d79b2680..a2655ce1 100644
+index 9b6d7f5c..127e0512 100644
 --- a/package/zte/zte-rs/crates/ferro-apid/src/setup_wizard/optimize.rs
 +++ b/package/zte/zte-rs/crates/ferro-apid/src/setup_wizard/optimize.rs
-@@ -242,6 +242,21 @@ pub(super) fn plan_wifi_optimize_ops(
+@@ -273,6 +273,21 @@ pub(super) fn plan_wifi_optimize_ops(
  
  /// `POST /api/system/setup/optimize`
  ///
@@ -31,7 +35,7 @@ index d79b2680..a2655ce1 100644
  /// Applies validated optimal configuration across WAN, hardware NAT offload & multi-core RPS,
  /// SQM QoS / BBR / AQL, Wi-Fi 7 (160MHz + CN + MLO), and DNS cache/upstreams.
  pub fn handle_setup_optimize(
-@@ -509,6 +524,14 @@ pub fn handle_setup_optimize(
+@@ -551,6 +566,14 @@ pub fn handle_setup_optimize(
                  detail: "保持当前宽带拨号设置不变，避免误断网".to_string(),
              });
          }
@@ -46,7 +50,7 @@ index d79b2680..a2655ce1 100644
          WanAction::Pppoe => {
              let mut ok = true;
              let mut err_msg = String::new();
-@@ -575,6 +598,14 @@ pub fn handle_setup_optimize(
+@@ -617,6 +640,14 @@ pub fn handle_setup_optimize(
                  });
              }
          }
@@ -61,7 +65,7 @@ index d79b2680..a2655ce1 100644
          WanAction::Dhcp => {
              let mut ok = true;
              let mut err_msg = String::new();
-@@ -932,6 +963,18 @@ pub fn handle_setup_optimize(
+@@ -1006,6 +1037,18 @@ pub fn handle_setup_optimize(
              status: "skipped",
              detail: "检测到光猫桥接模式，L2 透传流量不经过本机 L3 流控，已跳过默认启用 SQM".to_string(),
          });
@@ -79,8 +83,8 @@ index d79b2680..a2655ce1 100644
 +        });
      } else {
          let (target_down_kbps, target_up_kbps, target_autorate, sqm_profile, target_aql) =
-             match profile {
-@@ -1056,16 +1099,8 @@ pub fn handle_setup_optimize(
+             qos_profile_plan(profile, eff_down_mbps, eff_up_mbps);
+@@ -1117,16 +1160,8 @@ pub fn handle_setup_optimize(
      // Step 4: Wi-Fi Full-Speed (skipped cleanly on wired-only boards like PT1500)
      // ------------------------------------------------------------------------
      if !board.has_wifi {
@@ -100,19 +104,22 @@ index d79b2680..a2655ce1 100644
          steps.push(OptimizeStep {
              id: "wifi",
 diff --git a/package/zte/zte-rs/crates/ferro-apid/src/setup_wizard/tests.rs b/package/zte/zte-rs/crates/ferro-apid/src/setup_wizard/tests.rs
-index 9a116aca..e7263d60 100644
+index 734cf82e..1dcba444 100644
 --- a/package/zte/zte-rs/crates/ferro-apid/src/setup_wizard/tests.rs
 +++ b/package/zte/zte-rs/crates/ferro-apid/src/setup_wizard/tests.rs
-@@ -20,7 +20,7 @@ use super::model::{
-     parse_offload_summary_ready, resolve_safe_fixed_channel, select_primary_wifi_ap_refs,
-     AuditCurrent,
+@@ -21,7 +21,10 @@ use super::model::{
+     resolve_safe_fixed_channel_for_country, select_primary_wifi_ap_refs, AuditCurrent,
  };
--use super::optimize::{handle_setup_optimize, plan_wifi_optimize_ops};
-+use super::optimize::{handle_setup_optimize, plan_wifi_optimize_ops, pon_wan_needs_bind, wan_live_netdev_ready};
+ use super::model::OptimizeProfile;
+-use super::optimize::{handle_setup_optimize, plan_wifi_optimize_ops, qos_profile_plan};
++use super::optimize::{
++    handle_setup_optimize, plan_wifi_optimize_ops, pon_wan_needs_bind, qos_profile_plan,
++    wan_live_netdev_ready,
++};
  
  fn make_temp_dir(tag: &str) -> PathBuf {
      let p = PathBuf::from(format!("/tmp/fa4_setup_wizard_{}_{}", std::process::id(), tag));
-@@ -1432,9 +1432,30 @@ fn wired_only_f7005mv3_audit_and_optimize_skip_wifi_and_expose_capabilities() {
+@@ -1542,9 +1545,30 @@ fn wired_only_f7005mv3_audit_and_optimize_skip_wifi_and_expose_capabilities() {
      assert_eq!(r.status, 200);
      let ob = String::from_utf8(r.body).unwrap();
      assert_eq!(extract_json_bool(&ob, "ok"), Some(true), "{ob}");

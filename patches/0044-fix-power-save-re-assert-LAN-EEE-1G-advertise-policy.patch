@@ -1,8 +1,8 @@
-From b1628c50012160c1710c4f23c0cf7fcef7235073 Mon Sep 17 00:00:00 2001
+From 44a781ebe134d4b5531293fa9d88078add96e0e5 Mon Sep 17 00:00:00 2001
 From: qqwqtzd <4132061+qqwqtzd@users.noreply.github.com>
 Date: Sat, 2 Jan 2027 08:43:32 +0800
-Subject: [PATCH 44/44] fix(power-save): re-assert LAN EEE / 1G-advertise policy at
- boot
+Subject: [PATCH 44/44] fix(power-save): re-assert LAN EEE / 1G-advertise
+ policy at boot
 
 apply_lan_power_settings() only calls ethtool when the UCI config changes
 (eee_changed / cap_changed).  After a reboot the RTL8221B PHY returns to its
@@ -22,10 +22,10 @@ low_power_mode -> EEE on.
  2 files changed, 112 insertions(+)
 
 diff --git a/package/zte/zte-rs/crates/ferro-apid/src/oem_power_pon.rs b/package/zte/zte-rs/crates/ferro-apid/src/oem_power_pon.rs
-index b6f369e9..38da0490 100644
+index 7076116a..89ac9e64 100644
 --- a/package/zte/zte-rs/crates/ferro-apid/src/oem_power_pon.rs
 +++ b/package/zte/zte-rs/crates/ferro-apid/src/oem_power_pon.rs
-@@ -812,6 +812,71 @@ fn apply_lan_power_settings(
+@@ -998,6 +998,71 @@ fn apply_lan_power_settings(
  }
  
  #[allow(clippy::too_many_arguments)]
@@ -97,7 +97,7 @@ index b6f369e9..38da0490 100644
  fn render_power_save_json(
      board: &BoardCapabilities,
      cfg: &PowerSaveConfig,
-@@ -3852,6 +3917,50 @@ config zone
+@@ -4047,6 +4112,50 @@ config zone
          let _ = fs::remove_dir_all(&root);
      }
  
@@ -149,7 +149,7 @@ index b6f369e9..38da0490 100644
      fn parse_ethtool_show_eee_supports_legacy_and_netlink_formats() {
          // Legacy ethtool format with "EEE status:" prefix
 diff --git a/package/zte/zte-rs/crates/ferro-apid/src/server.rs b/package/zte/zte-rs/crates/ferro-apid/src/server.rs
-index ca82b890..432c0b42 100644
+index 12baae86..dbb643c6 100644
 --- a/package/zte/zte-rs/crates/ferro-apid/src/server.rs
 +++ b/package/zte/zte-rs/crates/ferro-apid/src/server.rs
 @@ -835,6 +835,9 @@ fn run_unattended_blackbox_loop(shared: Arc<SharedState>) {

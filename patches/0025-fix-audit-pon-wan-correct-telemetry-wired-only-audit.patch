@@ -1,14 +1,24 @@
-From 3a8897456f96082a6dd8c9bd3864477934723d99 Mon Sep 17 00:00:00 2001
+From ebdcb7dcd154ec279437cc22a38acfdf3d48f47c Mon Sep 17 00:00:00 2001
 From: qqwqtzd <4132061+qqwqtzd@users.noreply.github.com>
 Date: Sat, 2 Jan 2027 04:01:29 +0800
-Subject: [PATCH 25/40] fix(audit,pon,wan): correct telemetry, wired-only  audit, PON/iface guards
+Subject: [PATCH 25/44] fix(audit,pon,wan): correct telemetry, wired-only
+ audit, PON/iface guards
 
+---
+ .../zte-rs/crates/ferro-apid/src/backend.rs   | 18 ++++++--
+ .../crates/ferro-apid/src/domains_net/pon.rs  | 19 +++++++-
+ .../zte-rs/crates/ferro-apid/src/oem_ops.rs   | 43 ++++++++++++++++---
+ .../crates/ferro-apid/src/oem_power_pon.rs    | 21 ++++++---
+ .../ferro-apid/src/setup_wizard/audit.rs      | 25 ++++++++---
+ .../ferro-apid/src/setup_wizard/collect.rs    | 17 ++++----
+ .../ferro-apid/src/setup_wizard/optimize.rs   | 14 +++++-
+ 7 files changed, 127 insertions(+), 30 deletions(-)
 
 diff --git a/package/zte/zte-rs/crates/ferro-apid/src/backend.rs b/package/zte/zte-rs/crates/ferro-apid/src/backend.rs
-index 35994af5..0d0a806f 100644
+index 6257955e..bce83568 100644
 --- a/package/zte/zte-rs/crates/ferro-apid/src/backend.rs
 +++ b/package/zte/zte-rs/crates/ferro-apid/src/backend.rs
-@@ -2831,9 +2831,14 @@ pub fn handle_fttr_status(sysroot: Option<&Path>, board: &BoardCapabilities) ->
+@@ -2765,9 +2765,14 @@ pub fn handle_fttr_status(sysroot: Option<&Path>, board: &BoardCapabilities) ->
          None => RealTopologyFs::new(),
      };
      let matrix = probe_fttr_capabilities_with(&fs_ops);
@@ -25,7 +35,7 @@ index 35994af5..0d0a806f 100644
      let laser_on = olt_json.as_deref().and_then(|j| {
          extract_json_bool(j, "laser_on")
              .or_else(|| extract_json_bool(j, "下行激光已开启"))
-@@ -2864,7 +2869,7 @@ pub fn handle_fttr_status(sysroot: Option<&Path>, board: &BoardCapabilities) ->
+@@ -2798,7 +2803,7 @@ pub fn handle_fttr_status(sysroot: Option<&Path>, board: &BoardCapabilities) ->
      let olt_controller = olt_json
          .as_deref()
          .and_then(|j| extract_json_string(j, "controller"));
@@ -34,7 +44,7 @@ index 35994af5..0d0a806f 100644
          Some(OltControllerStack::ZteFttrd) => true,
          Some(_) => false,
          None => match olt_controller.as_deref() {
-@@ -4373,7 +4378,12 @@ fn ota_status_response(
+@@ -4299,7 +4304,12 @@ fn ota_status_response(
              "same_version_rebuild",
              cc.update_available
                  && cc.current_version == cc.latest_version.as_deref().unwrap_or("")
@@ -92,119 +102,6 @@ index e4361f28..2d4af385 100644
              || loid_opt.is_some()
              || loid_pass_opt.is_some()
              || clear_loid_pass
-diff --git a/package/zte/zte-rs/crates/ferro-apid/src/domains_ops/doctor.rs b/package/zte/zte-rs/crates/ferro-apid/src/domains_ops/doctor.rs
-index 2c392948..33699209 100644
---- a/package/zte/zte-rs/crates/ferro-apid/src/domains_ops/doctor.rs
-+++ b/package/zte/zte-rs/crates/ferro-apid/src/domains_ops/doctor.rs
-@@ -158,6 +158,8 @@ pub(crate) struct OffloadMloFact {
-     pub wifi_tx_failed: u64,
-     pub mem_available_kib: Option<u64>,
-     pub zombie_count: u32,
-+    /// `Some(false)` on pure wired boards: skip Wi-Fi 7 MLO card text/penalties.
-+    pub has_wifi: Option<bool>,
- }
- 
- /// Pure/injectable diagnostic telemetry backend (zero network dependency in unit tests).
-@@ -387,6 +389,7 @@ fn eval_dns_cache(dns: &DnsFact, ipsec: &IpsecFact) -> DiagnosticCard {
- }
- 
- fn eval_offload_mlo(f: &OffloadMloFact) -> DiagnosticCard {
-+    let has_wifi = f.has_wifi != Some(false);
-     let mut notes = Vec::new();
-     let mut fail = false;
-     if f.fw_hw_offload_cfg == Some(false) {
-@@ -394,40 +397,49 @@ fn eval_offload_mlo(f: &OffloadMloFact) -> DiagnosticCard {
-     } else if f.flowtable_present && f.flowtable_total >= 10 && f.flowtable_hw == 0 {
-         notes.push(format!("nf_flowtable_hw=0（总流表 {} 条未命中硬件卸载）", f.flowtable_total));
-     }
--    if f.zte_mlo_fl == Some(true) {
-+    if has_wifi && f.zte_mlo_fl == Some(true) {
-         notes.push("mt7996e zte_mlo_fl=Y（强制主机 TXWI，建议保持 N 原生固件 MLO）".to_string());
-     }
--    let pct = if f.wifi_tx_packets >= 100 {
-+    let pct = if has_wifi && f.wifi_tx_packets >= 100 {
-         f.wifi_tx_failed.saturating_mul(100) / f.wifi_tx_packets
-     } else {
-         0
-     };
--    if pct >= 15 {
-+    if has_wifi && pct >= 15 {
-         fail = true;
-         notes.push(format!("Wi-Fi TX 失败率高达 {pct}%（{}/{}）", f.wifi_tx_failed, f.wifi_tx_packets));
--    } else if pct >= 5 {
-+    } else if has_wifi && pct >= 5 {
-         notes.push(format!("Wi-Fi TX 失败率偏高 {pct}%（{}/{}）", f.wifi_tx_failed, f.wifi_tx_packets));
-     }
-+    let card_title = if has_wifi { "硬件卸载与 Wi-Fi 7 MLO" } else { "硬件流表卸载（纯有线）" };
-     if fail {
-         return DiagnosticCard::new(
--            "offload_mlo", "硬件卸载与 Wi-Fi 7 MLO", CheckStatus::Fail, 0,
-+            "offload_mlo", card_title, CheckStatus::Fail, 0,
-             "Wi-Fi 7 MLO 无线发送异常或高丢包", notes.join("；"),
-         );
-     }
-     if !notes.is_empty() {
-         return DiagnosticCard::new(
--            "offload_mlo", "硬件卸载与 Wi-Fi 7 MLO", CheckStatus::Warn, 5,
--            "硬件卸载或 Wi-Fi 7 MLO 存在优化项", notes.join("；"),
-+            "offload_mlo", card_title, CheckStatus::Warn, 5,
-+            if has_wifi { "硬件卸载或 Wi-Fi 7 MLO 存在优化项" } else { "硬件流表卸载存在优化项" },
-+            notes.join("；"),
-         );
-     }
--    let mlo = if f.zte_mlo_fl == Some(false) { "zte_mlo_fl=N（原生固件 MLO）" } else { "无线驱动参数正常" };
-     let ft = if f.flowtable_present {
-         format!("nf_flowtable_hw={}/{}", f.flowtable_hw, f.flowtable_total)
-     } else {
-         "硬件流表配置正常".to_string()
-     };
-+    if !has_wifi {
-+        return DiagnosticCard::new(
-+            "offload_mlo", card_title, CheckStatus::Ok, 10,
-+            "硬件流表卸载健康（纯有线机型无 Wi-Fi 项）",
-+            format!("{ft}，未检测到无线硬件"),
-+        );
-+    }
-+    let mlo = if f.zte_mlo_fl == Some(false) { "zte_mlo_fl=N（原生固件 MLO）" } else { "无线驱动参数正常" };
-     DiagnosticCard::new(
--        "offload_mlo", "硬件卸载与 Wi-Fi 7 MLO", CheckStatus::Ok, 10,
-+        "offload_mlo", card_title, CheckStatus::Ok, 10,
-         "硬件流表卸载与 Wi-Fi 7 MLO 健康",
-         format!("{ft}，{mlo}，Wi-Fi TX 失败率 {pct}%"),
-     )
-@@ -580,6 +592,7 @@ fn read_mem_and_zombies(sysroot: Option<&Path>) -> (Option<u64>, u32) {
- struct LiveDoctorOps<'a> {
-     sysroot: Option<&'a Path>,
-     tx_state_dir: &'a Path,
-+    has_wifi: bool,
- }
- 
- impl LiveDoctorOps<'_> {
-@@ -711,6 +724,7 @@ impl DoctorOps for LiveDoctorOps<'_> {
-             wifi_tx_failed: tx_fail,
-             mem_available_kib,
-             zombie_count,
-+            has_wifi: Some(self.has_wifi),
-         }
-     }
- }
-@@ -833,7 +847,7 @@ pub fn handle_ops_doctor_get(
-     tx_state_dir: &Path,
-     board: &BoardCapabilities,
- ) -> HttpResponse {
--    let report = run_doctor(&LiveDoctorOps { sysroot, tx_state_dir });
-+    let report = run_doctor(&LiveDoctorOps { sysroot, tx_state_dir, has_wifi: board.has_wifi });
-     HttpResponse::json(200, serialize_doctor_report(&report, board))
- }
- 
-@@ -972,6 +986,7 @@ mod tests {
-                     wifi_tx_failed: 120,
-                     mem_available_kib: Some(240 * 1024),
-                     zombie_count: 0,
-+                    has_wifi: Some(true),
-                 },
-             }
-         }
 diff --git a/package/zte/zte-rs/crates/ferro-apid/src/oem_ops.rs b/package/zte/zte-rs/crates/ferro-apid/src/oem_ops.rs
 index da7f9262..556a177d 100644
 --- a/package/zte/zte-rs/crates/ferro-apid/src/oem_ops.rs
@@ -340,10 +237,10 @@ index da7f9262..556a177d 100644
              if !live {
                  return Ok(());
 diff --git a/package/zte/zte-rs/crates/ferro-apid/src/oem_power_pon.rs b/package/zte/zte-rs/crates/ferro-apid/src/oem_power_pon.rs
-index 48ef9b3b..b6f369e9 100644
+index e743bcb8..7076116a 100644
 --- a/package/zte/zte-rs/crates/ferro-apid/src/oem_power_pon.rs
 +++ b/package/zte/zte-rs/crates/ferro-apid/src/oem_power_pon.rs
-@@ -2440,7 +2440,12 @@ fn candidate_lan_ports_for_board(
+@@ -2631,7 +2631,12 @@ fn candidate_lan_ports_for_board(
          }
      }
      if cands.is_empty() {
@@ -357,7 +254,7 @@ index 48ef9b3b..b6f369e9 100644
              if !occupied.contains_key(p) {
                  cands.push(p.to_string());
              }
-@@ -2463,12 +2468,12 @@ fn inspect_uplink_wizard_state(
+@@ -2654,12 +2659,12 @@ fn inspect_uplink_wizard_state(
      let wan = pkg.section_by_name("wan");
      let wan_device = wan
          .and_then(|s| s.get("device").or_else(|| s.get("ifname")))
@@ -372,7 +269,7 @@ index 48ef9b3b..b6f369e9 100644
          .trim()
          .to_string();
      let wan_disabled = wan.is_some_and(|s| {
-@@ -2523,12 +2528,18 @@ fn inspect_uplink_wizard_state(
+@@ -2714,12 +2719,18 @@ fn inspect_uplink_wizard_state(
          meta.lan_port.clone()
      };
  
@@ -394,10 +291,10 @@ index 48ef9b3b..b6f369e9 100644
      let br_lan_ports = read_br_lan_ports_from_pkg(&pkg);
      let candidate_lan_ports =
 diff --git a/package/zte/zte-rs/crates/ferro-apid/src/setup_wizard/audit.rs b/package/zte/zte-rs/crates/ferro-apid/src/setup_wizard/audit.rs
-index aac3b0ce..a4508037 100644
+index 17e79ebe..90b58476 100644
 --- a/package/zte/zte-rs/crates/ferro-apid/src/setup_wizard/audit.rs
 +++ b/package/zte/zte-rs/crates/ferro-apid/src/setup_wizard/audit.rs
-@@ -101,6 +101,11 @@ pub(super) fn evaluate_audit_for_board(
+@@ -137,6 +137,11 @@ pub(super) fn evaluate_audit_for_board(
              (_, Some(khz)) if khz > 0 => format!("，CPU 上限 {} MHz", khz / 1000),
              _ => String::new(),
          };
@@ -406,30 +303,41 @@ index aac3b0ce..a4508037 100644
 +        } else {
 +            "CPU1 处理网络与隧道中断（纯有线机型无 Wi-Fi 项）"
 +        };
-         let (status, pts, cur_desc) = if !cur.has_network_uci {
-             ("critical", 0, "未读取到网络配置 (/etc/config/network)".to_string())
-         } else if cpu_throttled {
-@@ -132,7 +137,7 @@ pub(super) fn evaluate_audit_for_board(
-                     "optimal",
-                     15,
-                     format!(
--                        "双核硬件 IRQ 隔离已生效（packet_steering=0，CPU0 管有线/PON/WOE，CPU1 独占 Wi-Fi 7{cpu_note}）"
-+                        "双核硬件 IRQ 隔离已生效（packet_steering=0，CPU0 管有线/PON/WOE，{irq_dst}{cpu_note}）"
-                     ),
-                 )
-             }
-@@ -152,7 +157,9 @@ pub(super) fn evaluate_audit_for_board(
-             title: "双核硬件中断隔离与 CPU 调度",
-             status,
-             current: cur_desc,
--            recommended: "保持 packet_steering=0（CPU0 管有线/PON/WOE，CPU1 独占 Wi-Fi 7 硬件中断隔离），配合 g100s-lowlat 与 CPU 满速 (performance @ 1200 MHz)".to_string(),
-+            recommended: format!(
-+                "保持 packet_steering=0（CPU0 管有线/PON/WOE，{irq_dst}隔离），配合 g100s-lowlat 与 CPU 满速 (performance @ 1200 MHz)"
-+            ),
-             impact: "在 ZX279133 硬件卸载架构下，关闭软件 RPS 走硬件双核 IRQ 隔离可避免跨核抖动与锁竞争，降低延迟并稳住满速".to_string(),
-             auto_fixable: true,
-             points: pts,
-@@ -706,7 +713,7 @@ pub(super) fn evaluate_audit_for_board(
+         let (title, rec_str, impact_str, (status, pts, cur_desc)) = if board.is_zte() {
+             let outcome = if !cur.has_network_uci {
+                 ("critical", 0, "未读取到网络配置 (/etc/config/network)".to_string())
+@@ -169,7 +174,7 @@ pub(super) fn evaluate_audit_for_board(
+                         "optimal",
+                         15,
+                         format!(
+-                            "双核硬件 IRQ 隔离已生效（packet_steering=0，CPU0 管有线/PON/WOE，CPU1 独占 Wi-Fi 7{cpu_note}）"
++                            "双核硬件 IRQ 隔离已生效（packet_steering=0，CPU0 管有线/PON/WOE，{irq_dst}{cpu_note}）"
+                         ),
+                     )
+                 }
+@@ -185,7 +190,11 @@ pub(super) fn evaluate_audit_for_board(
+             };
+             (
+                 "双核硬件中断隔离与 CPU 调度",
+-                "保持 packet_steering=0（CPU0 管有线/PON/WOE，CPU1 独占 Wi-Fi 7 硬件中断隔离），配合 g100s-lowlat 与 CPU 满速 (performance @ 1200 MHz)",
++                if board.has_wifi {
++                    format!("保持 packet_steering=0（CPU0 管有线/PON/WOE，{irq_dst}隔离），配合 g100s-lowlat 与 CPU 满速 (performance @ 1200 MHz)")
++                } else {
++                    format!("保持 packet_steering=0（CPU0 管有线/PON，{irq_dst}隔离）；纯有线无风扇机型配合 schedutil (500–1000 MHz) 降低空载发热")
++                },
+                 "在 ZX279133 硬件卸载架构下，关闭软件 RPS 走硬件双核 IRQ 隔离可避免跨核抖动与锁竞争，降低延迟并稳住满速",
+                 outcome,
+             )
+@@ -219,7 +228,7 @@ pub(super) fn evaluate_audit_for_board(
+             };
+             (
+                 "多核包分发与 CPU 调度策略",
+-                "保持多核调度非节能模式 (schedutil/performance)，按需开启 packet_steering 多核平衡",
++                "保持多核调度非节能模式 (schedutil/performance)，按需开启 packet_steering 多核平衡".to_string(),
+                 "多核软路由/Filogic 平台使用多核队列可充分压满多队列网卡与软件加密性能",
+                 outcome,
+             )
+@@ -817,7 +826,7 @@ pub(super) fn evaluate_audit_for_board(
      // 7. DNS Upstreams & Memory-Slim Cache (10 pts; aligns with v4.0.2 2000-entry budget & ipsec-gw split DNS)
      {
          let srv_label = if cur.dns_servers.is_empty() {
@@ -438,7 +346,7 @@ index aac3b0ce..a4508037 100644
          } else {
              cur.dns_servers.join(", ")
          };
-@@ -856,7 +863,13 @@ pub(super) fn write_audit_mlo_fields(w: &mut JsonWriter, cur: &AuditCurrent) {
+@@ -967,7 +976,13 @@ pub(super) fn write_audit_mlo_fields(w: &mut JsonWriter, cur: &AuditCurrent) {
  /// and live ZX279133 hardware telemetry (`pon home`, `npu-status`, `wifi7`, `sqm`, `ponctl`)
  /// to diagnose throughput bottlenecks and compute an honest 0..100 score.
  pub fn handle_setup_audit(sysroot: Option<&Path>, board: &BoardCapabilities) -> HttpResponse {
@@ -454,10 +362,10 @@ index aac3b0ce..a4508037 100644
      let setup_completed = is_setup_completed(sysroot);
  
 diff --git a/package/zte/zte-rs/crates/ferro-apid/src/setup_wizard/collect.rs b/package/zte/zte-rs/crates/ferro-apid/src/setup_wizard/collect.rs
-index 8d2501b2..cd86f14b 100644
+index e5f585db..ec0fa328 100644
 --- a/package/zte/zte-rs/crates/ferro-apid/src/setup_wizard/collect.rs
 +++ b/package/zte/zte-rs/crates/ferro-apid/src/setup_wizard/collect.rs
-@@ -163,11 +163,15 @@ pub(super) fn collect_audit_current(sysroot: Option<&Path>) -> AuditCurrent {
+@@ -166,11 +166,15 @@ pub(super) fn collect_audit_current(sysroot: Option<&Path>) -> AuditCurrent {
              .unwrap_or(0);
      }
  
@@ -475,7 +383,7 @@ index 8d2501b2..cd86f14b 100644
      }
  
      // 3b. Optical bridge mode + NPU L2BR debugfs status (detects `pon_omci_unmapped` soft-bridge fallback)
-@@ -493,13 +497,8 @@ pub(super) fn collect_audit_current(sysroot: Option<&Path>) -> AuditCurrent {
+@@ -511,13 +515,8 @@ pub(super) fn collect_audit_current(sysroot: Option<&Path>) -> AuditCurrent {
                  }
              }
          }
@@ -492,7 +400,7 @@ index 8d2501b2..cd86f14b 100644
          // Live NPU & WOE from `zte-npu-status`
          if let Some(ref npu) = npu_json {
 diff --git a/package/zte/zte-rs/crates/ferro-apid/src/setup_wizard/optimize.rs b/package/zte/zte-rs/crates/ferro-apid/src/setup_wizard/optimize.rs
-index a2655ce1..52e8cd3e 100644
+index 127e0512..c446b3e4 100644
 --- a/package/zte/zte-rs/crates/ferro-apid/src/setup_wizard/optimize.rs
 +++ b/package/zte/zte-rs/crates/ferro-apid/src/setup_wizard/optimize.rs
 @@ -4,6 +4,7 @@
@@ -503,7 +411,7 @@ index a2655ce1..52e8cd3e 100644
  use zte_sys::json::JsonWriter;
  
  use crate::domains_net::{
-@@ -269,6 +270,17 @@ pub fn handle_setup_optimize(
+@@ -300,6 +301,17 @@ pub fn handle_setup_optimize(
      let Ok(body) = std::str::from_utf8(&req.body) else {
          return HttpResponse::error_json(400, "VALIDATION_ERROR", "请求体不是有效 UTF-8", req_id);
      };
@@ -521,35 +429,15 @@ index a2655ce1..52e8cd3e 100644
  
      // 0. Lightweight dismiss action (`{"action":"dismiss"}`): mark completed without touching UCI
      if let Some(action_raw) = extract_json_string(body, "action") {
-@@ -824,7 +836,7 @@ pub fn handle_setup_optimize(
-                 let net_gref = find_uci_section_ref(&net_uci, "network", "globals", |_| true);
-                 uci_set_live(&format!("{fw_ref}.flow_offloading"), "1", false)?;
-                 uci_set_live(&format!("{fw_ref}.flow_offloading_hw"), "1", false)?;
+@@ -872,7 +884,7 @@ pub fn handle_setup_optimize(
+                     if want_hw_offload { "1" } else { "0" },
+                     false,
+                 )?;
 -                uci_set_live(&format!("{fw_ref}.synflood_protect"), "1", false)?;
 +                uci_set_live(&format!("{fw_ref}.syn_flood"), "1", false)?;
                  uci_commit_live("firewall")?;
                  if fw_dirty {
                      need_firewall_reload = true;
-diff --git a/package/zte/zte-rs/crates/ferro-apid/src/wan_mode.rs b/package/zte/zte-rs/crates/ferro-apid/src/wan_mode.rs
-index bd7b5084..ffcb0d1f 100644
---- a/package/zte/zte-rs/crates/ferro-apid/src/wan_mode.rs
-+++ b/package/zte/zte-rs/crates/ferro-apid/src/wan_mode.rs
-@@ -560,9 +560,13 @@ fn inspect_wan_mode(doc: &UciDocument, sysroot: Option<&Path>) -> WanModeState {
-         .to_string();
-     let wan_device = wan
-         .and_then(|s| s.get_option("device").or_else(|| s.get_option("ifname")))
--        .unwrap_or("pon")
-+        .unwrap_or("")
-         .to_string();
--    let (wan_base_device, wan_vlan) = split_device_vlan(&wan_device);
-+    let (wan_base_device, wan_vlan) = if wan_device.is_empty() {
-+        (String::new(), String::new())
-+    } else {
-+        split_device_vlan(&wan_device)
-+    };
-     let wan_username = wan
-         .and_then(|s| s.get_option("username"))
-         .unwrap_or("")
 -- 
 2.56.1
 
