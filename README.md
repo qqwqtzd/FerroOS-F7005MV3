@@ -91,6 +91,7 @@
 | `0041` | OTA 构建判重：`zte-ota` 在 `update_available` / `download` / `apply` 三处把「`build_id` 与当前运行构建相同」判为已是最新并拒绝重复刷写。修复上游 tag 版本号（如 `v7.0.2`）与固件内部 `zwrt_version`（`6.6.0`）不一致时永久提示「有更新」/可重刷同一构建的问题 |
 | `0042` | `ferro-migrate` R12 补丁：6.3.1 旧版 R12 已写 `f7005_schedutil_default=1` 标记却未迁移的 `performance/688128/1200000` 存量设备（升级 v7.0.2 后仍锁 1.2 GHz）会被识别并一次性迁移到 `schedutil/500000/1000000`；新增 `f7005_schedutil_default_v2` 标记保证只修一次，不覆盖后续用户选择 |
 | `0043` | 杂项清理：设置向导 CPU 限频告警文案去掉「无线调度」（纯有线板）；`ferro-migrate::find_pon_netdev` 删除重复 `/sys/class/net/pon0` 分支；`BOARD_F7005MV3.upstream_i2c_addr=0x50` 与 `capability_rev_u16` 补注释说明（A0h 基址 / 追加式板枚举，非 `board_vid`） |
+| `0044` | 省电策略开机对账：`ferro_power_save` 的 LAN EEE / 2.5G→1G 降速此前只在配置变更时下发（`eee_changed`/`cap_changed`）→ 重启后 PHY 回到默认（EEE 开、2.5G 广告），出现「配置关但 lan1 EEE 实际开」与降速设置丢失；新增 `reconcile_lan_power_save_on_boot()` 在 `ferro-apid` 启动时按已存策略对账（仅在现状不一致时调 ethtool） |
 
 > 每条补丁的根因与验证写在 `patches/*.patch` 的提交正文里，`git log --oneline` 可看全貌。
 > 补丁基于上游 tag `v7.0.2` 用 `git format-patch` 生成，`scripts/validate-patches.sh` 负责重放验证。
@@ -143,7 +144,7 @@ cd upstream/package/zte/zte-rs && cargo test --offline --locked \
 ## 仓库结构
 
 ```text
-patches/            43 个 git-format-patch 补丁（基于上游 v7.0.2）
+patches/            44 个 git-format-patch 补丁（基于上游 v7.0.2）
 scripts/            validate-patches.sh（补丁重放验证）· ota_keygen.py（OTA 密钥生成）
 ota/                release-current.pub（OTA 公钥，指纹 14c87e468acc0f5f）
 .github/workflows/  sync-and-build.yml（跟随上游构建 + OTA 发布）
