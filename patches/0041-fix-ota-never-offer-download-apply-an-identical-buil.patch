@@ -1,0 +1,132 @@
+From 7889c18737ef56422591d14e9bce98b9e04a00b1 Mon Sep 17 00:00:00 2001
+From: qqwqtzd <4132061+qqwqtzd@users.noreply.github.com>
+Date: Sat, 2 Jan 2027 08:01:37 +0800
+Subject: [PATCH 41/42] fix(ota): never offer/download/apply an identical
+ build_id as an update
+
+Upstream FerroOS tags can carry a SemVer newer than the firmware's internal
+zwrt_version (tag v7.0.2 -> zwrt_version 6.6.0, same commit bb51fbce).  zte-ota
+compared version strings only, so a device already running build a9e8c4b...
+reported update_available=true forever and would re-download the exact same
+image.
+
+- run_check_sync: equal non-empty build_id means 'not an update' regardless
+  of the version strings.
+- download(): refuse the already-installed build_id outright.
+- apply(): refuse a staged image whose build_id equals the running one.
+- regression test: tag-version-vs-zwrt_version mismatch (same build -> no
+  update; different build -> still offered).
+---
+ .../zte/zte-rs/crates/zte-ota/src/engine.rs   | 72 ++++++++++++++++++-
+ 1 file changed, 71 insertions(+), 1 deletion(-)
+
+diff --git a/package/zte/zte-rs/crates/zte-ota/src/engine.rs b/package/zte/zte-rs/crates/zte-ota/src/engine.rs
+index f5c5bbed..392beb77 100644
+--- a/package/zte/zte-rs/crates/zte-ota/src/engine.rs
++++ b/package/zte/zte-rs/crates/zte-ota/src/engine.rs
+@@ -831,12 +831,19 @@ fn run_check_sync(
+             "Current firmware ({cur_ver}) is older than the minimum required version ({min_ver}) for direct OTA upgrade."
+         ));
+     } else {
++        // build_id is the authoritative image identity.  Upstream tags can carry a
++        // version string that differs from the firmware's internal zwrt_version
++        // (e.g. tag v7.0.2 ships zwrt_version 6.6.0): the same build_id must never
++        // be advertised as an update no matter how the two version strings compare.
++        let same_build = !device.current_build_id.is_empty()
++            && release.build_id == device.current_build_id;
+         // v6.3.1 rebuilds keep the same SemVer + flash sequence but change build_id;
+         // treat a signed same-version release with a different build_id as an update.
+         let same_version_rebuild = latest_ver == cur_ver
+             && !device.current_build_id.is_empty()
+             && release.build_id != device.current_build_id;
+-        cache.update_available = latest_ver > cur_ver || same_version_rebuild;
++        cache.update_available =
++            !same_build && (latest_ver > cur_ver || same_version_rebuild);
+     }
+ 
+     cache
+@@ -942,6 +949,16 @@ pub fn download(
+     // was edited. A same-version rebuild (different build_id) is a valid OTA target.
+     if cache.error.is_none() {
+         let signed = transaction::release(sysroot, ops, &cache)?;
++        // Refuse the already-installed build outright: manifest version (from the
++        // upstream tag) may sort above the device's internal zwrt_version even though
++        // build_id is identical.
++        if !device.current_build_id.is_empty() && signed.build_id == device.current_build_id {
++            let msg = "当前已运行相同构建的固件，无需重复升级";
++            if req.is_worker {
++                record_worker_preflight_error(sysroot, ops.now_sec(), msg);
++            }
++            return Err(msg.into());
++        }
+         let current = SemVer::parse(&device.current_version)?;
+         if current < SemVer::parse(&signed.min_version)?
+             || current > SemVer::parse(&signed.version)?
+@@ -1533,6 +1550,11 @@ pub fn apply(sysroot: Option<&Path>, ops: &dyn OtaOps, req: ApplyRequest) -> Res
+ 
+     // Confirm stage2 ramroot headroom (firmware is already stored in /tmp tmpfs)
+     let device = detect_device(sysroot);
++    // Never re-flash the exact build that is already running (build_id is the
++    // authoritative image identity even when the version strings differ).
++    if !device.current_build_id.is_empty() && signed.build_id == device.current_build_id {
++        return Err("当前已运行相同构建的固件，无需重复升级".into());
++    }
+     // The archive is resident, but the RAM writer still extracts both members.
+     let required = actual_size.saturating_add(RAM_GUARD_HEADROOM_BYTES);
+     if device.mem_total_bytes == 0 || device.mem_available_bytes < required {
+@@ -3199,4 +3221,52 @@ mod tests {
+         assert!(download(root2, &ops2, DownloadRequest::default()).is_err());
+     }
+ 
++    #[test]
++    fn identical_build_with_tag_version_mismatch_is_not_an_update() {
++        // Upstream can ship a tag whose SemVer is newer than the firmware's internal
++        // `zwrt_version` (tag v7.0.2 carries zwrt_version 6.6.0).  When the build_id
++        // is identical the image is already installed: never advertise it as an
++        // update nor let it be downloaded/applied again.
++        let fw = vec![0x42u8; 2048];
++        let fw_sha = sha256_hex(&fw);
++        let url = "https://example.org/fw.bin";
++        let manifest = sample_manifest("7.0.2", "zte,g100s-17n3", "2.0", fw.len() as u64, &fw_sha, url);
++        let build = "123456789abcdef0123456789abcdef012345678";
++
++        let fx = TestFixture::new("tagver-samebuild", "zte,g100s-17n3", MTD_G100S_464M, 260_000, "6.6.0");
++        let root = Some(fx.root.as_path());
++        for p in ["rom/etc/zwrt_build", "etc/zwrt_build"] {
++            fs::write(fx.root.join(p), build).unwrap();
++        }
++        let ops = MockOtaOps::new(1_734_200_000);
++        ops.manifests
++            .borrow_mut()
++            .insert(crate::config::DEFAULT_MANIFEST_URL.into(), Ok(manifest.clone()));
++        ops.downloads.borrow_mut().insert(url.into(), Ok(fw.clone()));
++        let chk = parse_json(&check(root, &ops, CheckRequest::default()).unwrap()).unwrap();
++        assert_eq!(chk.get_bool("update_available"), Some(false));
++        assert_eq!(chk.get_str("current_version"), Some("6.6.0"));
++        assert_eq!(chk.get_str("latest_version"), Some("7.0.2"));
++        assert_eq!(chk.get_str("latest_build_id"), Some(build));
++        assert_eq!(chk.get_str("current_build_id"), Some(build));
++        assert!(download(root, &ops, DownloadRequest::default()).is_err());
++
++        // A different installed build with the same newer tag version is still offered.
++        let fx2 = TestFixture::new("tagver-newbuild", "zte,g100s-17n3", MTD_G100S_464M, 260_000, "6.6.0");
++        let root2 = Some(fx2.root.as_path());
++        let old_build = "oldbuild0000000000000000000000000000000";
++        for p in ["rom/etc/zwrt_build", "etc/zwrt_build"] {
++            fs::write(fx2.root.join(p), old_build).unwrap();
++        }
++        let ops2 = MockOtaOps::new(1_734_200_000);
++        ops2.manifests
++            .borrow_mut()
++            .insert(crate::config::DEFAULT_MANIFEST_URL.into(), Ok(manifest));
++        ops2.downloads.borrow_mut().insert(url.into(), Ok(fw));
++        let chk2 = parse_json(&check(root2, &ops2, CheckRequest::default()).unwrap()).unwrap();
++        assert_eq!(chk2.get_bool("update_available"), Some(true));
++        let dl = parse_json(&download(root2, &ops2, DownloadRequest::default()).unwrap()).unwrap();
++        assert_eq!(dl.get_bool("ready_to_flash"), Some(true));
++    }
++
+ }
+-- 
+2.56.1
+
