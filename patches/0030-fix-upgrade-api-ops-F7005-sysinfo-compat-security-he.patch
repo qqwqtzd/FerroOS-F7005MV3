@@ -1,7 +1,7 @@
 From 313f638fedd1f75a67486be9fd30b52b1f841ba5 Mon Sep 17 00:00:00 2001
 From: qqwqtzd <4132061+qqwqtzd@users.noreply.github.com>
 Date: Sat, 2 Jan 2027 04:09:23 +0800
-Subject: [PATCH 30/45] fix(upgrade,api,ops): F7005 sysinfo/compat, security
+Subject: [PATCH 30/46] fix(upgrade,api,ops): F7005 sysinfo/compat, security
  headers, typed USB mounts, 4-port netports
 
 ---

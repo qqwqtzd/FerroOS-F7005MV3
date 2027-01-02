@@ -1,7 +1,7 @@
 From b2f7e1e97aec31d1d9da595fe452defcccc1f41e Mon Sep 17 00:00:00 2001
 From: qqwqtzd <4132061+qqwqtzd@users.noreply.github.com>
 Date: Sat, 2 Jan 2027 03:45:09 +0800
-Subject: [PATCH 11/45] fix(zte-core): accept GN28L97 chip ID in GN28L96/97
+Subject: [PATCH 11/46] fix(zte-core): accept GN28L97 chip ID in GN28L96/97
  BOSA binary calibration
 
 ---

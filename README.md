@@ -39,7 +39,7 @@
 
 | 项 | 状态 |
 | --- | --- |
-| 上游基线 | `v7.0.3`（FerroOS 6.6.0，commit `ecbe40b2`）；补丁栈 **45 个**，`scripts/validate-patches.sh v7.0.3` 重放通过 |
+| 上游基线 | `v7.0.3`（FerroOS 6.6.0，commit `ecbe40b2`）；补丁栈 **46 个**，`scripts/validate-patches.sh v7.0.3` 重放通过 |
 | 最新 release | `f7005mv3-v7.0.3`（build `68849d8b6115df8aebc3861a652bfb815ca0fd7f`，2027-01-02；OTA `release_sequence=703`；签名清单 + 滚动 `ota` 通道） |
 | 实机 OTA 升级 | ✅ v7.0.2（40 补丁）→ v7.0.3（44 补丁）`--keep-config` OTA 已验证（2027-01-02，`/etc/zwrt_build` 一致，8 条静态租约 / 14 条 onlink 路由 / `198.19.0.0/16` 路由 / ADH + DNS 配置全部保留） |
 | 实机刷入（bootweb，5 分区布局） | ✅ 已验证（2026-12-31） |
@@ -53,7 +53,7 @@
 | LAN 2.5G / USB 3.0+2.0 / LED | ✅ 面板灯光开关已验证（0021/0023），USB LED 触发器已加载（0020）；2.5G / USB 存储等硬件项待接线复验 |
 | 自动构建 | ✅ cron `23 */6 * * *` 自动跟随上游最新 stable（不 pin tag）；冲突在编译前停止并指明补丁文件 |
 
-> 说明：`f7005mv3-v7.0.3` 构建（`68849d8`，44 补丁，含 0041–0044）已发布并完成实机 `--keep-config` OTA 验证；`0045` 已合入 `main`，需下一次强制重建（`force=true`）或上游新 tag 构建后进入固件。
+> 说明：`f7005mv3-v7.0.3` 构建（`68849d8`，44 补丁，含 0041–0044）已发布并完成实机 `--keep-config` OTA 验证；`0045`/`0046` 已合入 `main`，需下一次强制重建（`force=true`）或上游新 tag 构建后进入固件。
 > 最新改动见 `git log --oneline -20`；问题反馈请开 [GitHub Issue](https://github.com/qqwqtzd/FerroOS-F7005MV3/issues)。
 
 ## 适用机型与严禁互刷
@@ -101,6 +101,7 @@
 | `0043` | 杂项清理：设置向导 CPU 限频告警文案去掉「无线调度」（纯有线板）；`ferro-migrate::find_pon_netdev` 删除重复 `/sys/class/net/pon0` 分支；`BOARD_F7005MV3.upstream_i2c_addr=0x50` 与 `capability_rev_u16` 补注释说明（A0h 基址 / 追加式板枚举，非 `board_vid`） |
 | `0044` | 省电策略开机对账：`ferro_power_save` 的 LAN EEE / 2.5G→1G 降速此前只在配置变更时下发（`eee_changed`/`cap_changed`）→ 重启后 PHY 回到默认（EEE 开、2.5G 广告），出现「配置关但 lan1 EEE 实际开」与降速设置丢失；新增 `reconcile_lan_power_save_on_boot()` 在 `ferro-apid` 启动时按已存策略对账（仅在现状不一致时调 ethtool） |
 | `0045` | pkg-restore 死锁修复：升级后用户安装的 ADH 包随 overlay 被清理，而 dnsmasq `no-resolv` + 唯一上游 `127.0.0.1#5353`（ADH）使系统解析器无法解析仓库域名 → `ferro-pkg-restore` 卡在 `waiting_wan/dns_unresolved` 无法自动重装 ADH；新增回退：系统解析失败时直接读 `/tmp/resolv.conf.ppp`、`/tmp/resolv.conf.d/resolv.conf.auto` 的非回环 nameserver 做 UDP DNS A 查询，NTP hotplug 同时重试 `waiting_wan` 状态 |
+| `0046` | dnsmasq 上游健康守护：新 `ferro-ops dns-fallback` 定期探测主上游 ADH `127.0.0.1:5353`（真实 UDP DNS A 查询）；连续 2 次失败才把 WAN 下发 DNS（`/tmp/resolv.conf.ppp`、`/tmp/resolv.conf.d/resolv.conf.auto`）原地写入 `/tmp/ferro-dns-upstreams.servers` 并让 dnsmasq SIGHUP 重读，连续 2 次成功恢复后立即清空回退列表；主上游正常时文件无 `server=` 条目，运营商 DNS 完全不参与解析。新增 init 脚本 `ferro-dns-fallback`（START=18，设置 `dhcp.@dnsmasq[0].serversfile` 并在 S19 dnsmasq 启动前创建文件供 procd jail 挂载） |
 
 > 每条补丁的根因与验证写在 `patches/*.patch` 的提交正文里，`git log --oneline` 可看全貌。
 > 补丁基于上游 tag `v7.0.3` 用 `git format-patch` 生成，`scripts/validate-patches.sh` 负责重放验证。
@@ -153,7 +154,7 @@ cd upstream/package/zte/zte-rs && cargo test --offline --locked \
 ## 仓库结构
 
 ```text
-patches/            45 个 git-format-patch 补丁（基于上游 v7.0.3）
+patches/            46 个 git-format-patch 补丁（基于上游 v7.0.3）
 scripts/            validate-patches.sh（补丁重放验证）· ota_keygen.py（OTA 密钥生成）
 ota/                release-current.pub（OTA 公钥，指纹 14c87e468acc0f5f）
 .github/workflows/  sync-and-build.yml（跟随上游构建 + OTA 发布）

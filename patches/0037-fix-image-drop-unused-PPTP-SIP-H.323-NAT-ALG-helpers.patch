@@ -1,7 +1,7 @@
 From 3baa50d9811c944539fd663f2be3d5157010a6c0 Mon Sep 17 00:00:00 2001
 From: qqwqtzd <4132061+qqwqtzd@users.noreply.github.com>
 Date: Sat, 2 Jan 2027 04:09:49 +0800
-Subject: [PATCH 37/45] fix(image): drop unused PPTP/SIP/H.323 NAT ALG helpers
+Subject: [PATCH 37/46] fix(image): drop unused PPTP/SIP/H.323 NAT ALG helpers
  from F7005MV3
 
 ---

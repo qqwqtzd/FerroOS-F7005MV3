@@ -1,7 +1,7 @@
 From 44a781ebe134d4b5531293fa9d88078add96e0e5 Mon Sep 17 00:00:00 2001
 From: qqwqtzd <4132061+qqwqtzd@users.noreply.github.com>
 Date: Sat, 2 Jan 2027 08:43:32 +0800
-Subject: [PATCH 44/45] fix(power-save): re-assert LAN EEE / 1G-advertise
+Subject: [PATCH 44/46] fix(power-save): re-assert LAN EEE / 1G-advertise
  policy at boot
 
 apply_lan_power_settings() only calls ethtool when the UCI config changes

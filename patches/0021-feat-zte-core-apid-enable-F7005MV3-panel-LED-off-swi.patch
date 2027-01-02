@@ -1,7 +1,7 @@
 From 7c8d695fd5b499ccffabe3136c547ca78dfd084e Mon Sep 17 00:00:00 2001
 From: qqwqtzd <4132061+qqwqtzd@users.noreply.github.com>
 Date: Sat, 2 Jan 2027 04:00:55 +0800
-Subject: [PATCH 21/45] feat(zte-core,apid): enable F7005MV3 panel LED off
+Subject: [PATCH 21/46] feat(zte-core,apid): enable F7005MV3 panel LED off
  switch
 
 ---
