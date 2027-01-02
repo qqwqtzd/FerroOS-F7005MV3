@@ -1,0 +1,154 @@
+From cad4f528cca334a66af5bf3b1adbebd36336b3cd Mon Sep 17 00:00:00 2001
+From: qqwqtzd <4132061+qqwqtzd@users.noreply.github.com>
+Date: Sat, 2 Jan 2027 08:01:37 +0800
+Subject: [PATCH 42/42] fix(migrate): R12 repairs 6.3.1-era sticky marker stuck
+ at 1200 MHz
+
+FerroOS 6.3.1's R12 set f7005_schedutil_default=1 without migrating the
+pre-0035 wizard default (performance/688128/1200000, minfreq != 500000), so
+those F7005MV3 devices stay at performance @ 1200 MHz after upgrading to
+v7.0.2 even though the v7 R12 accepts minfreq 688128.
+
+When the v1 marker is already present, recognise exactly that legacy wizard
+signature and migrate once to schedutil/500000/1000000, guarded by a new
+f7005_schedutil_default_v2 marker so a later user choice is never touched.
+Fresh configs now set both markers.
+
+- test: sticky-v1 repair, v2 marker guard, non-legacy v1 config untouched.
+---
+ .../crates/ferro-migrate/src/reconcile.rs     | 29 ++++++++-
+ .../zte-rs/crates/ferro-migrate/src/tests.rs  | 61 +++++++++++++++++++
+ 2 files changed, 87 insertions(+), 3 deletions(-)
+
+diff --git a/package/zte/zte-rs/crates/ferro-migrate/src/reconcile.rs b/package/zte/zte-rs/crates/ferro-migrate/src/reconcile.rs
+index e5212dbd..1f4d7e07 100644
+--- a/package/zte/zte-rs/crates/ferro-migrate/src/reconcile.rs
++++ b/package/zte/zte-rs/crates/ferro-migrate/src/reconcile.rs
+@@ -1391,6 +1391,13 @@ pub fn reconcile_r11_v602_daemon_and_sysctl_hygiene(env: &Env) -> Result<bool, S
+ /// `performance` @ 1200 MHz.  Migrate that untouched default once to `schedutil`
+ /// (500..1000 MHz); leave any user-customized cpufreq config alone and drop a
+ /// marker so a later manual switch back to performance is never overwritten.
++///
++/// FerroOS 6.3.1 builds carried an earlier R12 that set
++/// `f7005_schedutil_default=1` *without* migrating the pre-0035 wizard default
++/// (`performance` + `minfreq=688128` + `maxfreq=1200000`), leaving those devices
++/// stuck at 1200 MHz forever.  Recognise that exact legacy signature under the
++/// v1 marker and repair it once, guarded by a v2 marker so a later user choice
++/// (even one that happens to use the same numbers) is never touched again.
+ pub fn reconcile_r12_f7005_cpufreq_default(env: &Env) -> Result<bool, String> {
+     if !env.is_f7005mv3_board() || !env.exists("/etc/config/cpufreq") {
+         return Ok(false);
+@@ -1401,12 +1408,27 @@ pub fn reconcile_r12_f7005_cpufreq_default(env: &Env) -> Result<bool, String> {
+     if cf.resolve_section("@cpufreq[0]").is_none() {
+         return Ok(false);
+     }
+-    if cf.get("@cpufreq[0]", "f7005_schedutil_default") == Some("1") {
+-        return Ok(false);
+-    }
+     let gov = cf.get("@cpufreq[0]", "governor").unwrap_or("");
+     let min = cf.get("@cpufreq[0]", "minfreq").unwrap_or("");
+     let max = cf.get("@cpufreq[0]", "maxfreq").unwrap_or("");
++    let legacy_wizard_default =
++        gov == "performance" && min == "688128" && max == "1200000";
++    if cf.get("@cpufreq[0]", "f7005_schedutil_default") == Some("1") {
++        // v1 marker written by the 6.3.1-era R12: only repair the exact old-wizard
++        // default it marked but could not migrate, and only once (v2 marker).
++        if !legacy_wizard_default
++            || cf.get("@cpufreq[0]", "f7005_schedutil_default_v2") == Some("1")
++        {
++            return Ok(false);
++        }
++        cf.set("@cpufreq[0]", "governor", "schedutil");
++        cf.set("@cpufreq[0]", "minfreq", "500000");
++        cf.set("@cpufreq[0]", "maxfreq", "1000000");
++        cf.set("@cpufreq[0]", "f7005_schedutil_default_v2", "1");
++        return cf
++            .save_if_dirty()
++            .map_err(|e| format!("R12 commit cpufreq failed: {e}"));
++    }
+     // Migration min is the 0035-era default `500000`, but pre-0035 wizard builds
+     // wrote the ZX279133 safe floor `688128`; accept both so those configs migrate
+     // to the fanless F7005MV3 schedutil default instead of idling at 1200 MHz.
+@@ -1416,6 +1438,7 @@ pub fn reconcile_r12_f7005_cpufreq_default(env: &Env) -> Result<bool, String> {
+         cf.set("@cpufreq[0]", "maxfreq", "1000000");
+     }
+     cf.set("@cpufreq[0]", "f7005_schedutil_default", "1");
++    cf.set("@cpufreq[0]", "f7005_schedutil_default_v2", "1");
+     cf.save_if_dirty()
+         .map_err(|e| format!("R12 commit cpufreq failed: {e}"))
+ }
+diff --git a/package/zte/zte-rs/crates/ferro-migrate/src/tests.rs b/package/zte/zte-rs/crates/ferro-migrate/src/tests.rs
+index adb46f34..bb6c8588 100644
+--- a/package/zte/zte-rs/crates/ferro-migrate/src/tests.rs
++++ b/package/zte/zte-rs/crates/ferro-migrate/src/tests.rs
+@@ -1879,6 +1879,67 @@ mtd4: 0e900000 00020000 \"ubi\"
+     let _ = fs::remove_dir_all(root4.path());
+ }
+ 
++#[test]
++fn r12_f7005_repairs_sticky_v1_marker_legacy_wizard_default_once() {
++    const MTD: &str = "\
++dev:    size   erasesize  name
++mtd0: 00300000 00020000 \"u-boot\"
++mtd1: 00200000 00020000 \"others\"
++mtd2: 00200000 00020000 \"parameter tags\"
++mtd3: 01000000 00020000 \"kernel\"
++mtd4: 0e900000 00020000 \"ubi\"
++";
++
++    // 1. 6.3.1-era R12 set the v1 marker without migrating the pre-0035 wizard
++    //    default (performance/688128/1200000): repair once, set v2 marker.
++    let root = TestRoot::new("r12-f7005-sticky-v1");
++    root.setup_board("zte,f7005mv3", MTD, 482_752, 0, "6.6.0");
++    root.write(
++        "/etc/config/cpufreq",
++        "config cpufreq\n\toption governor 'performance'\n\toption minfreq '688128'\n\toption maxfreq '1200000'\n\toption zwrt_gov_migrated '1'\n\toption ferro40_gov_migrated '1'\n\toption zwrt_maxfreq_migrated '1'\n\toption f7005_schedutil_default '1'\n",
++    );
++    let env = crate::env::Env::new(root.path());
++    assert!(crate::reconcile::reconcile_r12_f7005_cpufreq_default(&env).unwrap());
++    let cf = root.uci("cpufreq");
++    assert_eq!(cf.get("@cpufreq[0]", "governor"), Some("schedutil"));
++    assert_eq!(cf.get("@cpufreq[0]", "minfreq"), Some("500000"));
++    assert_eq!(cf.get("@cpufreq[0]", "maxfreq"), Some("1000000"));
++    assert_eq!(
++        cf.get("@cpufreq[0]", "f7005_schedutil_default_v2"),
++        Some("1")
++    );
++    assert!(!crate::reconcile::reconcile_r12_f7005_cpufreq_default(&env).unwrap());
++    let _ = fs::remove_dir_all(root.path());
++
++    // 2. After the v2 marker, even the same numbers are treated as a user choice.
++    let root2 = TestRoot::new("r12-f7005-v2-guard");
++    root2.setup_board("zte,f7005mv3", MTD, 482_752, 0, "6.6.0");
++    root2.write(
++        "/etc/config/cpufreq",
++        "config cpufreq\n\toption governor 'performance'\n\toption minfreq '688128'\n\toption maxfreq '1200000'\n\toption f7005_schedutil_default '1'\n\toption f7005_schedutil_default_v2 '1'\n",
++    );
++    let env2 = crate::env::Env::new(root2.path());
++    assert!(!crate::reconcile::reconcile_r12_f7005_cpufreq_default(&env2).unwrap());
++    let cf2 = root2.uci("cpufreq");
++    assert_eq!(cf2.get("@cpufreq[0]", "governor"), Some("performance"));
++    assert_eq!(cf2.get("@cpufreq[0]", "minfreq"), Some("688128"));
++    let _ = fs::remove_dir_all(root2.path());
++
++    // 3. v1 marker + non-legacy values (e.g. performance/500000/1200000) are kept.
++    let root3 = TestRoot::new("r12-f7005-v1-custom");
++    root3.setup_board("zte,f7005mv3", MTD, 482_752, 0, "6.6.0");
++    root3.write(
++        "/etc/config/cpufreq",
++        "config cpufreq\n\toption governor 'performance'\n\toption minfreq '500000'\n\toption maxfreq '1200000'\n\toption f7005_schedutil_default '1'\n",
++    );
++    let env3 = crate::env::Env::new(root3.path());
++    assert!(!crate::reconcile::reconcile_r12_f7005_cpufreq_default(&env3).unwrap());
++    let cf3 = root3.uci("cpufreq");
++    assert_eq!(cf3.get("@cpufreq[0]", "governor"), Some("performance"));
++    assert_eq!(cf3.get("@cpufreq[0]", "maxfreq"), Some("1200000"));
++    let _ = fs::remove_dir_all(root3.path());
++}
++
+ #[test]
+ fn r10_wired_only_board_converges_g100s_lowlat_to_disabled() {
+     const MTD: &str = "\
+-- 
+2.56.1
+

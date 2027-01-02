@@ -88,6 +88,8 @@
 | `0038` | 设置向导按板守卫 G100 低延迟守护：纯有线 F7005MV3 不再启用 `g100s-lowlat`/不再下发 `zte-lowlat` AQL，向导/体检文案按板区分（schedutil 500–1000 MHz 无 g100s-lowlat）；`reconcile_r10` 收敛存量设备上被误启用的守护进程；R12 迁移补齐旧向导 `688128` 最低频；`throttle_temp_c` 85→75 与 DTS trip0 对齐 |
 | `0039` | DNS 查询日志查看器：内网服务 → DNS 设置新增「DNS 查询日志」卡片（`/api/services/dns/querylog*`），读 dnsmasq `logqueries` 内存日志，按客户端/域名过滤、统计、一键开关与清空、导出 JSON；不写 flash |
 | `0040` | DNS 查询日志内置 24 小时保留：ferro-apid 后台每 30 分钟按时间戳把 `/tmp/dnsmasq-query.log` 裁到最近 24h（原地重写不换 inode、处理跨年月份回绕、64 MiB 兜底），不再依赖 cron；前端去掉「Top 域名」提示行 |
+| `0041` | OTA 构建判重：`zte-ota` 在 `update_available` / `download` / `apply` 三处把「`build_id` 与当前运行构建相同」判为已是最新并拒绝重复刷写。修复上游 tag 版本号（如 `v7.0.2`）与固件内部 `zwrt_version`（`6.6.0`）不一致时永久提示「有更新」/可重刷同一构建的问题 |
+| `0042` | `ferro-migrate` R12 补丁：6.3.1 旧版 R12 已写 `f7005_schedutil_default=1` 标记却未迁移的 `performance/688128/1200000` 存量设备（升级 v7.0.2 后仍锁 1.2 GHz）会被识别并一次性迁移到 `schedutil/500000/1000000`；新增 `f7005_schedutil_default_v2` 标记保证只修一次，不覆盖后续用户选择 |
 
 > 每条补丁的根因与验证写在 `patches/*.patch` 的提交正文里，`git log --oneline` 可看全貌。
 > 补丁基于上游 tag `v7.0.2` 用 `git format-patch` 生成，`scripts/validate-patches.sh` 负责重放验证。
@@ -102,6 +104,7 @@
   （候选顺序：gh-proxy → ota.heroicus.cn → v6.gh-proxy → hk.gh-proxy → 直连）
 - **签名**：usign Ed25519；公钥 `ota/release-current.pub`（指纹 `14c87e468acc0f5f`）打进镜像，私钥只存 GitHub Actions secret `OTA_USIGN_SECRET`
 - **规则**：`release_sequence = major*100 + minor*10 + patch`（6.3.1 → 631）；`build_id` 与镜像 `/etc/zwrt_build` 一致（= 触发 workflow 时的 `github.sha`）
+- **构建身份**：`build_id` 是权威标识（补丁 `0041` 之后 `zte-ota` 先比 `build_id`，相同即判已是最新）。上游 tag 与固件内部 `zwrt_version` 可能不同（如 `v7.0.2` 镜像内是 `6.6.0`，同一 commit `bb51fbce` 被连打了 v6.6.0/v7.0.0/v7.0.1/v7.0.2 四个 tag）：`build-meta.json` 同时记录 `upstream_tag` 与 `firmware_version`，不一致时 workflow 会打 warning
 - **设备端**：系统设置 → 常规与固件 → 检查更新；或命令行：
 
 ```sh
@@ -139,7 +142,7 @@ cd upstream/package/zte/zte-rs && cargo test --offline --locked \
 ## 仓库结构
 
 ```text
-patches/            40 个 git-format-patch 补丁（基于上游 v7.0.2）
+patches/            42 个 git-format-patch 补丁（基于上游 v7.0.2）
 scripts/            validate-patches.sh（补丁重放验证）· ota_keygen.py（OTA 密钥生成）
 ota/                release-current.pub（OTA 公钥，指纹 14c87e468acc0f5f）
 .github/workflows/  sync-and-build.yml（跟随上游构建 + OTA 发布）

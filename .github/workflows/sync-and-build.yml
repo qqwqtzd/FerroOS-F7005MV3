@@ -306,9 +306,19 @@ jobs:
                   continue
               files.append({"filename": f.name, "size": f.stat().st_size,
                             "sha256": hashlib.sha256(f.read_bytes()).hexdigest()})
+          # The firmware's user-visible version comes from zwrt_version, while the OTA
+          # manifest version comes from the upstream tag.  Upstream can tag a new
+          # release without bumping zwrt_version (e.g. v7.0.2 ships 6.6.0), so record
+          # both and surface a warning to make the drift obvious.  zte-ota patch 0041
+          # compares build_id first, so the drift no longer causes phantom updates.
+          vf = Path("target/linux/zte/zx279133/base-files/etc/zwrt_version")
+          firmware_version = vf.read_text(encoding="utf-8").strip() if vf.is_file() else ""
+          tag_version = tag[1:] if tag.startswith("v") else tag
+          if firmware_version and firmware_version != tag_version:
+              print(f"::warning title=OTA version string drift::{tag} != firmware zwrt_version {firmware_version} (zte-ota uses build_id first)")
           meta = {"upstream_tag": tag, "build_id": build, "target": "zte_f7005mv3",
                   "profile": "zte_f7005mv3", "defconfig": "configs/ferroos-f7005mv3.defconfig",
-                  "files": files}
+                  "firmware_version": firmware_version, "files": files}
           (stage / "build-meta.json").write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
           lines = [f"{f['sha256']}  {f['filename']}" for f in files]
           (stage / "SHA256SUMS.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
@@ -319,11 +329,12 @@ jobs:
           else
             ota_note="- OTA: disabled (image embeds the upstream release key). Upgrade manually via the Web UI or \`sysupgrade\`."
           fi
+          fwver="$(cat target/linux/zte/zx279133/base-files/etc/zwrt_version 2>/dev/null || true)"
           cat > "$RUNNER_TEMP/notes.md" <<EOF
           Community port of [FerroOS ${UPSTREAM_TAG}](https://github.com/${UPSTREAM_REPO}/releases/tag/${UPSTREAM_TAG}) for the **ZTE ZXHN F7005MV3** (ZX279133, wired-only 2.5G + 3×1G, USB 3.0 + USB 2.0).
 
           - Built from upstream tag \`${UPSTREAM_TAG}\` + this repository's \`patches/\` (see \`f7005mv3-patches-*.tar.gz\`).
-          - Build ID: \`${BUILD_ID}\`
+          - Build ID: \`${BUILD_ID}\` — firmware internal version: \`${fwver:-unknown}\`
           - **Status: community preview — flash at your own risk.** Back up every factory partition first (see README / PLAN.md).
           ${ota_note}
           EOF
