@@ -1,14 +1,21 @@
-From bd684fb7beb20348d21316d98e7b29726ccf711d Mon Sep 17 00:00:00 2001
+From 313f638fedd1f75a67486be9fd30b52b1f841ba5 Mon Sep 17 00:00:00 2001
 From: qqwqtzd <4132061+qqwqtzd@users.noreply.github.com>
 Date: Sat, 2 Jan 2027 04:09:23 +0800
-Subject: [PATCH 30/40] fix(upgrade,api,ops): F7005 sysinfo/compat, security  headers, typed USB mounts, 4-port netports
+Subject: [PATCH 30/44] fix(upgrade,api,ops): F7005 sysinfo/compat, security
+ headers, typed USB mounts, 4-port netports
 
+---
+ .../zte/zte-rs/crates/ferro-apid/src/http.rs  | 17 +++++++
+ .../zte-rs/crates/ferro-migrate/src/steps.rs  |  2 +-
+ .../zte-rs/crates/ferro-ops/src/blockmount.rs | 50 ++++++++++++++++---
+ .../crates/ferro-upgrade/src/sysinfo.rs       | 22 ++++++++
+ 4 files changed, 82 insertions(+), 9 deletions(-)
 
 diff --git a/package/zte/zte-rs/crates/ferro-apid/src/http.rs b/package/zte/zte-rs/crates/ferro-apid/src/http.rs
-index 2063f95d..de43fcc6 100644
+index 0c669f94..ef91bf49 100644
 --- a/package/zte/zte-rs/crates/ferro-apid/src/http.rs
 +++ b/package/zte/zte-rs/crates/ferro-apid/src/http.rs
-@@ -314,6 +314,23 @@ impl HttpResponse {
+@@ -386,6 +386,23 @@ impl HttpResponse {
          if !has_cache_ctrl {
              out.write_all(b"Cache-Control: no-store\r\n")?;
          }
@@ -33,10 +40,10 @@ index 2063f95d..de43fcc6 100644
          for (k, v) in &self.extra_headers {
              write!(out, "{k}: {v}\r\n")?;
 diff --git a/package/zte/zte-rs/crates/ferro-migrate/src/steps.rs b/package/zte/zte-rs/crates/ferro-migrate/src/steps.rs
-index 51372124..3bed7460 100644
+index 445d08f0..d514b98d 100644
 --- a/package/zte/zte-rs/crates/ferro-migrate/src/steps.rs
 +++ b/package/zte/zte-rs/crates/ferro-migrate/src/steps.rs
-@@ -363,7 +363,7 @@ pub fn step_s04_system_base_defaults(env: &Env, is_upgrade: bool) -> Result<(),
+@@ -355,7 +355,7 @@ pub fn step_s04_system_base_defaults(env: &Env, is_upgrade: bool) -> Result<(),
          let np_path = env.path("/etc/config/luci_netports");
          let empty_or_missing = fs::metadata(&np_path).map(|m| m.len() == 0).unwrap_or(true);
          if empty_or_missing {
@@ -127,10 +134,10 @@ index 63e5a9f2..8c02051b 100644
              }
              let pending_path = resolve_root(root, KSMBD_RELOAD_PENDING_PATH);
 diff --git a/package/zte/zte-rs/crates/ferro-upgrade/src/sysinfo.rs b/package/zte/zte-rs/crates/ferro-upgrade/src/sysinfo.rs
-index 63b035df..3a72bab9 100644
+index 02f5ef86..7a5b8c07 100644
 --- a/package/zte/zte-rs/crates/ferro-upgrade/src/sysinfo.rs
 +++ b/package/zte/zte-rs/crates/ferro-upgrade/src/sysinfo.rs
-@@ -280,6 +280,9 @@ pub fn normalize_board(raw: &str) -> String {
+@@ -363,6 +363,9 @@ pub fn normalize_board(raw: &str) -> String {
          | "zte,zx279133-g7715v5"
          | "zte_zx279133-g7715v5" => "zte,g7715v5".to_string(),
          "zte_f7715tv3" => "zte,f7715tv3".to_string(),
@@ -140,7 +147,7 @@ index 63b035df..3a72bab9 100644
          // Preserve Syzygy brick-prevention guard: never normalize zte,g7615-cmcc or zte,hx5-fm1pro.
          "zte,g7615" | "zte_g7615" | "zte,g7615-cu" | "zte_g7615-cu" | "zte,g7615-ct"
          | "zte_g7615-ct" => "zte,g7615".to_string(),
-@@ -464,6 +467,25 @@ pub fn detect_hw_compat_version(sysroot: &Path) -> Option<String> {
+@@ -547,6 +550,25 @@ pub fn detect_hw_compat_version(sysroot: &Path) -> Option<String> {
                  None
              }
          }

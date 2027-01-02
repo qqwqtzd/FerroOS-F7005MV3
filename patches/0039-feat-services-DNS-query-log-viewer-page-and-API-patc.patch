@@ -1,9 +1,16 @@
-From 29262e22ac124ad593278e1be2ff4a6103073654 Mon Sep 17 00:00:00 2001
+From 32ace087fe958487e36aab1038aad8b97668ab27 Mon Sep 17 00:00:00 2001
 From: qqwqtzd <4132061+qqwqtzd@users.noreply.github.com>
 Date: Sat, 2 Jan 2027 04:10:29 +0800
-Subject: [PATCH 39/40] feat(services): DNS query log viewer page and API (patch  0039)
+Subject: [PATCH 39/44] feat(services): DNS query log viewer page and API
  (patch 0039)
 
+---
+ .../zte/ferro-web/src/views/services/dns.js   | 143 ++++-
+ .../src/domains_ops/dns_querylog.rs           | 585 ++++++++++++++++++
+ .../crates/ferro-apid/src/domains_ops/mod.rs  |   6 +
+ .../zte-rs/crates/ferro-apid/src/server.rs    |  19 +-
+ 4 files changed, 750 insertions(+), 3 deletions(-)
+ create mode 100644 package/zte/zte-rs/crates/ferro-apid/src/domains_ops/dns_querylog.rs
 
 diff --git a/package/zte/ferro-web/src/views/services/dns.js b/package/zte/ferro-web/src/views/services/dns.js
 index 58e85d7d..07b5d905 100644
@@ -768,7 +775,7 @@ index 00000000..28281ca6
 +    }
 +}
 diff --git a/package/zte/zte-rs/crates/ferro-apid/src/domains_ops/mod.rs b/package/zte/zte-rs/crates/ferro-apid/src/domains_ops/mod.rs
-index 070369da..0047b081 100644
+index 13228d14..e5b63c81 100644
 --- a/package/zte/zte-rs/crates/ferro-apid/src/domains_ops/mod.rs
 +++ b/package/zte/zte-rs/crates/ferro-apid/src/domains_ops/mod.rs
 @@ -17,6 +17,7 @@ mod lab;
@@ -779,20 +786,20 @@ index 070369da..0047b081 100644
  pub(crate) mod shared;
  mod system;
  
-@@ -34,6 +35,11 @@ pub use security::{
-     handle_security_wireguard_get, handle_security_wireguard_post, handle_upnp_get,
-     handle_upnp_post, session_ref_from_id,
+@@ -33,6 +34,11 @@ pub use security::{
+     handle_security_rules_mut, handle_security_session_revoke, handle_security_sessions_get,
+     handle_upnp_get, handle_upnp_post, session_ref_from_id,
  };
 +pub use dns_querylog::{
 +    handle_dns_querylog_clear, handle_dns_querylog_config_get,
 +    handle_dns_querylog_config_post, handle_dns_querylog_list,
 +    handle_dns_querylog_stats,
 +};
+ pub(crate) use services::parse_odhcpd_leases;
  pub use services::{
      handle_services_ddns_get, handle_services_ddns_post, handle_services_dhcp_get,
-     handle_services_dhcp_post, handle_services_dns_get, handle_services_dns_post,
 diff --git a/package/zte/zte-rs/crates/ferro-apid/src/server.rs b/package/zte/zte-rs/crates/ferro-apid/src/server.rs
-index 7c94a68e..68333362 100644
+index af54c209..25a76de9 100644
 --- a/package/zte/zte-rs/crates/ferro-apid/src/server.rs
 +++ b/package/zte/zte-rs/crates/ferro-apid/src/server.rs
 @@ -59,7 +59,9 @@ use crate::domains_ops::{
@@ -806,7 +813,7 @@ index 7c94a68e..68333362 100644
      handle_services_dns_get, handle_services_dns_post, handle_services_files, handle_services_lan,
      handle_services_netports, handle_services_routes_get, handle_services_routes_post,
      handle_services_tools_get, handle_services_tools_run, handle_system_backup_status,
-@@ -3243,6 +3245,21 @@ fn dispatch_rest(
+@@ -3290,6 +3292,21 @@ fn dispatch_rest(
          ("POST", "/api/services/dns") => {
              handle_services_dns_post(req, &shared.tx_state_dir, &board, req_id)
          }

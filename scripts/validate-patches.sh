@@ -2,10 +2,10 @@
 # SPDX-License-Identifier: GPL-2.0-only
 #
 # Validate that patches/*.patch apply cleanly to an upstream FerroOS tag.
-# Usage: scripts/validate-patches.sh [upstream-tag]   (default: v7.0.2)
+# Usage: scripts/validate-patches.sh [upstream-tag]   (default: v7.0.3)
 set -eu
 
-REF="${1:-v7.0.2}"
+REF="${1:-v7.0.3}"
 ROOT="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
 TMP="$(mktemp -d "${TMPDIR:-/tmp}/f7005mv3-validate.XXXXXX")"
 trap 'rm -rf "$TMP"' EXIT INT TERM

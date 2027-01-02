@@ -1,8 +1,14 @@
-From 24b5187d08803d7c90cbb11b4fe10ae42a8809f6 Mon Sep 17 00:00:00 2001
+From 4f0aaac0b5b3a9e26ded53ae0d17b8ce5db64f44 Mon Sep 17 00:00:00 2001
 From: qqwqtzd <4132061+qqwqtzd@users.noreply.github.com>
 Date: Sat, 2 Jan 2027 03:44:39 +0800
-Subject: [PATCH 6/40] ferro-apid: add f7005mv3 capabilities snapshot and  model labels
+Subject: [PATCH 06/44] ferro-apid: add f7005mv3 capabilities snapshot and
+ model labels
 
+---
+ .../crates/ferro-apid/src/ferro_vault.rs      |   2 +-
+ .../crates/ferro-apid/src/live_hw/system.rs   |   2 +
+ .../zte-rs/crates/ferro-apid/src/snapshot.rs  | 209 ++++++++++++++++++
+ 3 files changed, 212 insertions(+), 1 deletion(-)
 
 diff --git a/package/zte/zte-rs/crates/ferro-apid/src/ferro_vault.rs b/package/zte/zte-rs/crates/ferro-apid/src/ferro_vault.rs
 index 9bb33183..b13b58f6 100644
@@ -18,10 +24,10 @@ index 9bb33183..b13b58f6 100644
          let mut details = Vec::new();
          let mut total_cidrs = 0usize;
 diff --git a/package/zte/zte-rs/crates/ferro-apid/src/live_hw/system.rs b/package/zte/zte-rs/crates/ferro-apid/src/live_hw/system.rs
-index 579cd176..2dc1ef96 100644
+index af3ca87e..79ef4885 100644
 --- a/package/zte/zte-rs/crates/ferro-apid/src/live_hw/system.rs
 +++ b/package/zte/zte-rs/crates/ferro-apid/src/live_hw/system.rs
-@@ -46,6 +46,8 @@ pub(super) fn read_device_compat_and_model_in(sysroot: Option<&Path>) -> (String
+@@ -47,6 +47,8 @@ pub(super) fn read_device_compat_and_model_in(sysroot: Option<&Path>) -> (String
          "G7715V5".to_string()
      } else if lc.contains("f7015tv3") {
          "F7015TV3".to_string()
@@ -31,10 +37,10 @@ index 579cd176..2dc1ef96 100644
          "F7715TV3".to_string()
      } else if lc.contains("g7615v2") {
 diff --git a/package/zte/zte-rs/crates/ferro-apid/src/snapshot.rs b/package/zte/zte-rs/crates/ferro-apid/src/snapshot.rs
-index 8abdbcdc..48f31c6d 100644
+index e9bea91a..5535e66f 100644
 --- a/package/zte/zte-rs/crates/ferro-apid/src/snapshot.rs
 +++ b/package/zte/zte-rs/crates/ferro-apid/src/snapshot.rs
-@@ -579,6 +579,11 @@ impl BoardCapabilities {
+@@ -809,6 +809,11 @@ impl BoardCapabilities {
                      matched_board = true;
                      break;
                  }
@@ -46,7 +52,7 @@ index 8abdbcdc..48f31c6d 100644
                  "bananapi,bpi-r4" | "bananapi_bpi-r4" => {
                      base = Self::bpi_r4();
                      matched_board = true;
-@@ -1566,6 +1571,81 @@ impl BoardCapabilities {
+@@ -1801,6 +1806,81 @@ impl BoardCapabilities {
          }
      }
  
@@ -128,7 +134,7 @@ index 8abdbcdc..48f31c6d 100644
      /// Banana Pi BPI-R4 (`MediaTek MT7988A` Filogic 880 · Quad Cortex-A73 @ 1.8 GHz ·
      /// Dual 10G SFP+ · Wi-Fi 7 `mt7996e` + WED Hardware Offload · ARMv8-CE IPsec default).
      pub fn bpi_r4() -> Self {
-@@ -2242,6 +2322,7 @@ impl BoardCapabilities {
+@@ -2621,6 +2701,7 @@ impl BoardCapabilities {
              "g7615a" => 139,
              "g7715v5" => 115,
              "f7015tv3" => 21,
@@ -136,7 +142,7 @@ index 8abdbcdc..48f31c6d 100644
              "bpi-r4" => 40,
              "bpi-r4-poe" => 41,
              "zenwifi-bt8" => 42,
-@@ -4636,6 +4717,134 @@ mod tests {
+@@ -5035,6 +5116,134 @@ mod tests {
          let _ = fs::remove_dir_all(&dir);
      }
  

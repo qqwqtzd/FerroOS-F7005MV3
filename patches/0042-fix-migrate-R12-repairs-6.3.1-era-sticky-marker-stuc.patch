@@ -1,7 +1,7 @@
-From cad4f528cca334a66af5bf3b1adbebd36336b3cd Mon Sep 17 00:00:00 2001
+From 0178958f3fe529db6fb5ab21030680e108a5ba00 Mon Sep 17 00:00:00 2001
 From: qqwqtzd <4132061+qqwqtzd@users.noreply.github.com>
 Date: Sat, 2 Jan 2027 08:01:37 +0800
-Subject: [PATCH 42/42] fix(migrate): R12 repairs 6.3.1-era sticky marker stuck
+Subject: [PATCH 42/44] fix(migrate): R12 repairs 6.3.1-era sticky marker stuck
  at 1200 MHz
 
 FerroOS 6.3.1's R12 set f7005_schedutil_default=1 without migrating the
@@ -21,10 +21,10 @@ Fresh configs now set both markers.
  2 files changed, 87 insertions(+), 3 deletions(-)
 
 diff --git a/package/zte/zte-rs/crates/ferro-migrate/src/reconcile.rs b/package/zte/zte-rs/crates/ferro-migrate/src/reconcile.rs
-index e5212dbd..1f4d7e07 100644
+index 9c9910c6..ca396e7c 100644
 --- a/package/zte/zte-rs/crates/ferro-migrate/src/reconcile.rs
 +++ b/package/zte/zte-rs/crates/ferro-migrate/src/reconcile.rs
-@@ -1391,6 +1391,13 @@ pub fn reconcile_r11_v602_daemon_and_sysctl_hygiene(env: &Env) -> Result<bool, S
+@@ -1669,6 +1669,13 @@ fn repair_ferro_gate_duplicate_sec_section(env: &Env) -> Result<bool, String> {
  /// `performance` @ 1200 MHz.  Migrate that untouched default once to `schedutil`
  /// (500..1000 MHz); leave any user-customized cpufreq config alone and drop a
  /// marker so a later manual switch back to performance is never overwritten.
@@ -38,7 +38,7 @@ index e5212dbd..1f4d7e07 100644
  pub fn reconcile_r12_f7005_cpufreq_default(env: &Env) -> Result<bool, String> {
      if !env.is_f7005mv3_board() || !env.exists("/etc/config/cpufreq") {
          return Ok(false);
-@@ -1401,12 +1408,27 @@ pub fn reconcile_r12_f7005_cpufreq_default(env: &Env) -> Result<bool, String> {
+@@ -1679,12 +1686,27 @@ pub fn reconcile_r12_f7005_cpufreq_default(env: &Env) -> Result<bool, String> {
      if cf.resolve_section("@cpufreq[0]").is_none() {
          return Ok(false);
      }
@@ -69,7 +69,7 @@ index e5212dbd..1f4d7e07 100644
      // Migration min is the 0035-era default `500000`, but pre-0035 wizard builds
      // wrote the ZX279133 safe floor `688128`; accept both so those configs migrate
      // to the fanless F7005MV3 schedutil default instead of idling at 1200 MHz.
-@@ -1416,6 +1438,7 @@ pub fn reconcile_r12_f7005_cpufreq_default(env: &Env) -> Result<bool, String> {
+@@ -1694,6 +1716,7 @@ pub fn reconcile_r12_f7005_cpufreq_default(env: &Env) -> Result<bool, String> {
          cf.set("@cpufreq[0]", "maxfreq", "1000000");
      }
      cf.set("@cpufreq[0]", "f7005_schedutil_default", "1");
@@ -78,10 +78,10 @@ index e5212dbd..1f4d7e07 100644
          .map_err(|e| format!("R12 commit cpufreq failed: {e}"))
  }
 diff --git a/package/zte/zte-rs/crates/ferro-migrate/src/tests.rs b/package/zte/zte-rs/crates/ferro-migrate/src/tests.rs
-index adb46f34..bb6c8588 100644
+index 552b14df..28b807ec 100644
 --- a/package/zte/zte-rs/crates/ferro-migrate/src/tests.rs
 +++ b/package/zte/zte-rs/crates/ferro-migrate/src/tests.rs
-@@ -1879,6 +1879,67 @@ mtd4: 0e900000 00020000 \"ubi\"
+@@ -1881,6 +1881,67 @@ mtd4: 0e900000 00020000 \"ubi\"
      let _ = fs::remove_dir_all(root4.path());
  }
  

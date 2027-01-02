@@ -1,7 +1,7 @@
-From 7889c18737ef56422591d14e9bce98b9e04a00b1 Mon Sep 17 00:00:00 2001
+From 7ac7c356fcb554a1524faf356602f50cdd78823f Mon Sep 17 00:00:00 2001
 From: qqwqtzd <4132061+qqwqtzd@users.noreply.github.com>
 Date: Sat, 2 Jan 2027 08:01:37 +0800
-Subject: [PATCH 41/42] fix(ota): never offer/download/apply an identical
+Subject: [PATCH 41/44] fix(ota): never offer/download/apply an identical
  build_id as an update
 
 Upstream FerroOS tags can carry a SemVer newer than the firmware's internal
@@ -18,7 +18,8 @@ image.
   update; different build -> still offered).
 ---
  .../zte/zte-rs/crates/zte-ota/src/engine.rs   | 72 ++++++++++++++++++-
- 1 file changed, 71 insertions(+), 1 deletion(-)
+ .../zte-rs/crates/zte-ota/src/transaction.rs  |  2 +
+ 2 files changed, 73 insertions(+), 1 deletion(-)
 
 diff --git a/package/zte/zte-rs/crates/zte-ota/src/engine.rs b/package/zte/zte-rs/crates/zte-ota/src/engine.rs
 index f5c5bbed..392beb77 100644
@@ -127,6 +128,21 @@ index f5c5bbed..392beb77 100644
 +    }
 +
  }
+diff --git a/package/zte/zte-rs/crates/zte-ota/src/transaction.rs b/package/zte/zte-rs/crates/zte-ota/src/transaction.rs
+index 98886edb..8b6e0c46 100644
+--- a/package/zte/zte-rs/crates/zte-ota/src/transaction.rs
++++ b/package/zte/zte-rs/crates/zte-ota/src/transaction.rs
+@@ -1880,8 +1880,10 @@ mod tests {
+             board: "zte,g100s-17n3".into(),
+             compat_version: Some("2.0".into()),
+             current_version: "4.3.0".into(),
++            current_build_id: Some("1".repeat(40)),
+             update_available: true,
+             latest_version: Some("4.4.0".into()),
++            latest_build_id: Some(build_new.clone()),
+             published_at: Some("2026-01-01T00:00:00Z".into()),
+             notes: Some("release".into()),
+             min_version: Some("4.0.0".into()),
 -- 
 2.56.1
 

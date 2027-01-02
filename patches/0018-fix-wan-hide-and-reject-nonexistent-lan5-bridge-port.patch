@@ -1,14 +1,18 @@
-From f10d34bd5529ec7abf2f20e64f4e7a4ab4521652 Mon Sep 17 00:00:00 2001
+From 39e67fca4c2e96ee8e60ad7ba84e48a4cd1ebfae Mon Sep 17 00:00:00 2001
 From: qqwqtzd <4132061+qqwqtzd@users.noreply.github.com>
 Date: Sat, 2 Jan 2027 04:00:54 +0800
-Subject: [PATCH 18/40] fix(wan): hide and reject nonexistent lan5 bridge port  on 4-port F7005MV3
+Subject: [PATCH 18/44] fix(wan): hide and reject nonexistent lan5 bridge port
+ on 4-port F7005MV3
 
+---
+ .../zte-rs/crates/ferro-apid/src/wan_mode.rs  | 37 ++++++++++++++++++-
+ 1 file changed, 36 insertions(+), 1 deletion(-)
 
 diff --git a/package/zte/zte-rs/crates/ferro-apid/src/wan_mode.rs b/package/zte/zte-rs/crates/ferro-apid/src/wan_mode.rs
-index f33096f3..bd7b5084 100644
+index c8a77d0a..b58f88bf 100644
 --- a/package/zte/zte-rs/crates/ferro-apid/src/wan_mode.rs
 +++ b/package/zte/zte-rs/crates/ferro-apid/src/wan_mode.rs
-@@ -1299,7 +1299,11 @@ fn render_wan_mode_json(
+@@ -1279,7 +1279,11 @@ fn render_wan_mode_json(
      w.key("available_ports");
      w.begin_arr();
      for p in &st.available_ports {
@@ -21,7 +25,7 @@ index f33096f3..bd7b5084 100644
      }
      w.end_arr();
      w.kv_str("lan_ip", &st.lan_ip);
-@@ -1440,6 +1444,20 @@ pub fn handle_wan_mode_post(
+@@ -1420,6 +1424,20 @@ pub fn handle_wan_mode_post(
          .map(|s| s.trim().to_ascii_lowercase())
          .filter(|s| !s.is_empty())
          .unwrap_or_else(|| DEFAULT_BRIDGE_PORT.to_string());
@@ -42,7 +46,7 @@ index f33096f3..bd7b5084 100644
      let bridge_vlan_mode = extract_json_string(&body, "bridge_vlan_mode")
          .map(|s| s.trim().to_ascii_lowercase())
          .filter(|s| !s.is_empty())
-@@ -1952,6 +1970,23 @@ config device
+@@ -1933,6 +1951,23 @@ config device
          assert!(g.contains(r#""available_ports":["lan1","lan2","lan3","lan5"]"#), "{g}");
          assert!(!g.contains(r#""br_lan_ports":["lan1","lan2","lan3","lan4""#), "{g}");
  

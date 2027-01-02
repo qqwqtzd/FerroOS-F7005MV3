@@ -1,9 +1,14 @@
-From f558a4299de86122318338a2a5c8df0bfeca60ea Mon Sep 17 00:00:00 2001
+From e5b2d84dc1b51ee7f2cff4f34ae2b8ab5113de46 Mon Sep 17 00:00:00 2001
 From: qqwqtzd <4132061+qqwqtzd@users.noreply.github.com>
 Date: Sat, 2 Jan 2027 04:10:37 +0800
-Subject: [PATCH 40/40] feat(services): 24h retention for DNS query log, drop  Top-domain hint (patch 0040)
+Subject: [PATCH 40/44] feat(services): 24h retention for DNS query log, drop
  Top-domain hint (patch 0040)
 
+---
+ .../src/domains_ops/dns_querylog.rs           | 162 +++++++++++++++++-
+ .../crates/ferro-apid/src/domains_ops/mod.rs  |   2 +-
+ .../zte-rs/crates/ferro-apid/src/server.rs    |   6 +
+ 3 files changed, 168 insertions(+), 2 deletions(-)
 
 diff --git a/package/zte/zte-rs/crates/ferro-apid/src/domains_ops/dns_querylog.rs b/package/zte/zte-rs/crates/ferro-apid/src/domains_ops/dns_querylog.rs
 index 28281ca6..8036ffaa 100644
@@ -191,7 +196,7 @@ index 28281ca6..8036ffaa 100644
 +    }
  }
 diff --git a/package/zte/zte-rs/crates/ferro-apid/src/domains_ops/mod.rs b/package/zte/zte-rs/crates/ferro-apid/src/domains_ops/mod.rs
-index 0047b081..d99726e6 100644
+index e5b63c81..42bf6955 100644
 --- a/package/zte/zte-rs/crates/ferro-apid/src/domains_ops/mod.rs
 +++ b/package/zte/zte-rs/crates/ferro-apid/src/domains_ops/mod.rs
 @@ -17,7 +17,7 @@ mod lab;
@@ -204,7 +209,7 @@ index 0047b081..d99726e6 100644
  mod system;
  
 diff --git a/package/zte/zte-rs/crates/ferro-apid/src/server.rs b/package/zte/zte-rs/crates/ferro-apid/src/server.rs
-index 68333362..ca82b890 100644
+index 25a76de9..12baae86 100644
 --- a/package/zte/zte-rs/crates/ferro-apid/src/server.rs
 +++ b/package/zte/zte-rs/crates/ferro-apid/src/server.rs
 @@ -841,6 +841,8 @@ fn run_unattended_blackbox_loop(shared: Arc<SharedState>) {

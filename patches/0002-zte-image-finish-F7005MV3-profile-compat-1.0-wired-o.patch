@@ -1,8 +1,12 @@
-From 9415833b0fcb1be49812de43f49376e30877ed00 Mon Sep 17 00:00:00 2001
+From bb3d040fe4459f1df703fbc148b880bfed8ba842 Mon Sep 17 00:00:00 2001
 From: qqwqtzd <4132061+qqwqtzd@users.noreply.github.com>
 Date: Sat, 2 Jan 2027 03:44:39 +0800
-Subject: [PATCH 2/40] zte: image: finish F7005MV3 profile (compat 1.0,  wired-only packages)
+Subject: [PATCH 02/44] zte: image: finish F7005MV3 profile (compat 1.0,
+ wired-only packages)
 
+---
+ target/linux/zte/image/pon-onus.mk | 13 +++++++++++++
+ 1 file changed, 13 insertions(+)
 
 diff --git a/target/linux/zte/image/pon-onus.mk b/target/linux/zte/image/pon-onus.mk
 index 322e740d..3741c2ae 100644
