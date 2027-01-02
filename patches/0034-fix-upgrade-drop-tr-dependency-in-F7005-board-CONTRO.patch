@@ -1,7 +1,7 @@
 From bf2087a7eaf251e8cfe53bd07d6705d3fdaceeeb Mon Sep 17 00:00:00 2001
 From: qqwqtzd <4132061+qqwqtzd@users.noreply.github.com>
 Date: Sat, 2 Jan 2027 04:09:23 +0800
-Subject: [PATCH 34/44] fix(upgrade): drop tr dependency in F7005 board CONTROL
+Subject: [PATCH 34/45] fix(upgrade): drop tr dependency in F7005 board CONTROL
  check (ramfs stage2)
 
 ---

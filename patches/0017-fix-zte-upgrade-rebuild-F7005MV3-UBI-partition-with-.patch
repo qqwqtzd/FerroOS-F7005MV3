@@ -1,7 +1,7 @@
 From 33268440165b58ab47d01d0fac3010cd8c0fabc7 Mon Sep 17 00:00:00 2001
 From: qqwqtzd <4132061+qqwqtzd@users.noreply.github.com>
 Date: Sat, 2 Jan 2027 04:00:54 +0800
-Subject: [PATCH 17/44] fix(zte-upgrade): rebuild F7005MV3 UBI partition with
+Subject: [PATCH 17/45] fix(zte-upgrade): rebuild F7005MV3 UBI partition with
  static rootfs on sysupgrade
 
 ---

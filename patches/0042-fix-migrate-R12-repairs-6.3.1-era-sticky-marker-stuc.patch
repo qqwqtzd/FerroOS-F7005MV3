@@ -1,7 +1,7 @@
 From 0178958f3fe529db6fb5ab21030680e108a5ba00 Mon Sep 17 00:00:00 2001
 From: qqwqtzd <4132061+qqwqtzd@users.noreply.github.com>
 Date: Sat, 2 Jan 2027 08:01:37 +0800
-Subject: [PATCH 42/44] fix(migrate): R12 repairs 6.3.1-era sticky marker stuck
+Subject: [PATCH 42/45] fix(migrate): R12 repairs 6.3.1-era sticky marker stuck
  at 1200 MHz
 
 FerroOS 6.3.1's R12 set f7005_schedutil_default=1 without migrating the

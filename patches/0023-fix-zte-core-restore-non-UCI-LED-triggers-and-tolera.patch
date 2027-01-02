@@ -1,7 +1,7 @@
 From 25a95a395a7c7e9e3db22b8f594c1254e8d08c10 Mon Sep 17 00:00:00 2001
 From: qqwqtzd <4132061+qqwqtzd@users.noreply.github.com>
 Date: Sat, 2 Jan 2027 04:01:28 +0800
-Subject: [PATCH 23/44] fix(zte-core): restore non-UCI LED triggers and
+Subject: [PATCH 23/45] fix(zte-core): restore non-UCI LED triggers and
  tolerate missing WLAN LED
 
 ---

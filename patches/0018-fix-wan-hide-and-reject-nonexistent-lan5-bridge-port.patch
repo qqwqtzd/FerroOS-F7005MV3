@@ -1,7 +1,7 @@
 From 39e67fca4c2e96ee8e60ad7ba84e48a4cd1ebfae Mon Sep 17 00:00:00 2001
 From: qqwqtzd <4132061+qqwqtzd@users.noreply.github.com>
 Date: Sat, 2 Jan 2027 04:00:54 +0800
-Subject: [PATCH 18/44] fix(wan): hide and reject nonexistent lan5 bridge port
+Subject: [PATCH 18/45] fix(wan): hide and reject nonexistent lan5 bridge port
  on 4-port F7005MV3
 
 ---

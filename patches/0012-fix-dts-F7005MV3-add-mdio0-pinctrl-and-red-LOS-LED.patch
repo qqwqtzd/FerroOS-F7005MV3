@@ -1,7 +1,7 @@
 From ca26cefc7cc6163e5ccf78319f6dd9886da313ce Mon Sep 17 00:00:00 2001
 From: qqwqtzd <4132061+qqwqtzd@users.noreply.github.com>
 Date: Sat, 2 Jan 2027 03:45:20 +0800
-Subject: [PATCH 12/44] fix(dts): F7005MV3 add mdio0 pinctrl and red LOS LED
+Subject: [PATCH 12/45] fix(dts): F7005MV3 add mdio0 pinctrl and red LOS LED
 
 ---
  .../arch/arm64/boot/dts/zte/zx279133-zte-f7005mv3.dts | 11 +++++++++++

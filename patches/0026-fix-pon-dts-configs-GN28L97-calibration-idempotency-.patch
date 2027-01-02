@@ -1,7 +1,7 @@
 From 2347bc5405c09e5f008b0974705d248edbe95ad3 Mon Sep 17 00:00:00 2001
 From: qqwqtzd <4132061+qqwqtzd@users.noreply.github.com>
 Date: Sat, 2 Jan 2027 04:01:29 +0800
-Subject: [PATCH 26/44] fix(pon,dts,configs): GN28L97 calibration
+Subject: [PATCH 26/45] fix(pon,dts,configs): GN28L97 calibration
  idempotency/verify, OPP cap, thermal, VFAT/exFAT
 
 ---

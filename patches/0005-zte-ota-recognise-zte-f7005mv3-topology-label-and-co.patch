@@ -1,7 +1,7 @@
 From 7dcf5d97baecaafd4b1aff2aaeda6ccf20d7fa78 Mon Sep 17 00:00:00 2001
 From: qqwqtzd <4132061+qqwqtzd@users.noreply.github.com>
 Date: Sat, 2 Jan 2027 03:44:39 +0800
-Subject: [PATCH 05/44] zte-ota: recognise zte,f7005mv3 topology, label and
+Subject: [PATCH 05/45] zte-ota: recognise zte,f7005mv3 topology, label and
  compat invariant
 
 ---

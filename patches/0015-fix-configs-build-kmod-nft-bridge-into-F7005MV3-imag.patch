@@ -1,7 +1,7 @@
 From 4c236da0461f5f02c4f94f84b92dff6454f17a84 Mon Sep 17 00:00:00 2001
 From: qqwqtzd <4132061+qqwqtzd@users.noreply.github.com>
 Date: Sat, 2 Jan 2027 03:59:50 +0800
-Subject: [PATCH 15/44] fix(configs): build kmod-nft-bridge into F7005MV3 image
+Subject: [PATCH 15/45] fix(configs): build kmod-nft-bridge into F7005MV3 image
 
 ---
  configs/ferroos-f7005mv3.defconfig | 2 +-

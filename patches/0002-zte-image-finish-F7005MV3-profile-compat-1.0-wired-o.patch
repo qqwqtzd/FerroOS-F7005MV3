@@ -1,7 +1,7 @@
 From bb3d040fe4459f1df703fbc148b880bfed8ba842 Mon Sep 17 00:00:00 2001
 From: qqwqtzd <4132061+qqwqtzd@users.noreply.github.com>
 Date: Sat, 2 Jan 2027 03:44:39 +0800
-Subject: [PATCH 02/44] zte: image: finish F7005MV3 profile (compat 1.0,
+Subject: [PATCH 02/45] zte: image: finish F7005MV3 profile (compat 1.0,
  wired-only packages)
 
 ---

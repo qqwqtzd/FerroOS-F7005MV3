@@ -1,7 +1,7 @@
 From a1b4e6d0fe6ae03ba1ca35b476d4f2980aa79a96 Mon Sep 17 00:00:00 2001
 From: qqwqtzd <4132061+qqwqtzd@users.noreply.github.com>
 Date: Sat, 2 Jan 2027 03:44:40 +0800
-Subject: [PATCH 08/44] multi-board: register zte,f7005mv3 in the OTA manifest
+Subject: [PATCH 08/45] multi-board: register zte,f7005mv3 in the OTA manifest
  generator
 
 ---
